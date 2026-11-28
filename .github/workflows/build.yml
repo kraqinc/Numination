@@ -563,15 +563,25 @@ jobs:
 
           Write-Host 'Firmando numination.exe...'
 
-          $signOutput = @(& $env:SIGNTOOL_PATH sign `
-            /v `
-            /fd SHA256 `
-            /sha1 "$env:SIGNING_CERT_THUMBPRINT" `
-            /tr 'http://timestamp.digicert.com' `
-            /td SHA256 `
-            "$mainExe" 2>&1)
-
-          $signExitCode = $LASTEXITCODE
+          # Run SignTool as a child process so PowerShell's native-command
+          # error preference cannot interrupt diagnostic and step-output writes.
+          $stdoutPath = Join-Path $env:RUNNER_TEMP 'sign-numination.stdout.log'
+          $stderrPath = Join-Path $env:RUNNER_TEMP 'sign-numination.stderr.log'
+          $signArguments = @(
+            'sign', '/v', '/fd', 'SHA256', '/sha1',
+            "$env:SIGNING_CERT_THUMBPRINT", '/tr',
+            'http://timestamp.digicert.com', '/td', 'SHA256', $mainExe
+          )
+          $signProcess = Start-Process `
+            -FilePath $env:SIGNTOOL_PATH `
+            -ArgumentList $signArguments `
+            -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdoutPath `
+            -RedirectStandardError $stderrPath
+          $signOutput = @()
+          if (Test-Path -LiteralPath $stdoutPath) { $signOutput += Get-Content -LiteralPath $stdoutPath }
+          if (Test-Path -LiteralPath $stderrPath) { $signOutput += Get-Content -LiteralPath $stderrPath }
+          $signExitCode = $signProcess.ExitCode
 
           $signOutput | ForEach-Object { Write-Host $_ }
 
@@ -665,16 +675,23 @@ jobs:
 
           Write-Host 'Firmando instalador...'
 
-          $signOutput = @(& $env:SIGNTOOL_PATH sign `
-            /v `
-            /fd SHA256 `
-            /sha1 "$env:SIGNING_CERT_THUMBPRINT" `
-            /tr 'http://timestamp.digicert.com' `
-            /td SHA256 `
-            "$installer" 2>&1)
-
-          $signExitCode = $LASTEXITCODE
-
+          $stdoutPath = Join-Path $env:RUNNER_TEMP 'sign-installer.stdout.log'
+          $stderrPath = Join-Path $env:RUNNER_TEMP 'sign-installer.stderr.log'
+          $signArguments = @(
+            'sign', '/v', '/fd', 'SHA256', '/sha1',
+            "$env:SIGNING_CERT_THUMBPRINT", '/tr',
+            'http://timestamp.digicert.com', '/td', 'SHA256', $installer
+          )
+          $signProcess = Start-Process `
+            -FilePath $env:SIGNTOOL_PATH `
+            -ArgumentList $signArguments `
+            -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdoutPath `
+            -RedirectStandardError $stderrPath
+          $signOutput = @()
+          if (Test-Path -LiteralPath $stdoutPath) { $signOutput += Get-Content -LiteralPath $stdoutPath }
+          if (Test-Path -LiteralPath $stderrPath) { $signOutput += Get-Content -LiteralPath $stderrPath }
+          $signExitCode = $signProcess.ExitCode
           $signOutput | ForEach-Object { Write-Host $_ }
 
           if ($signExitCode -ne 0) {

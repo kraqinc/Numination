@@ -70,5 +70,8 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
+  linux:
+    generate: true
+    image_path: "assets/images/logo/logo_n.png"
   image_path: "assets/images/logo/logo_n.png"
   min_sdk_android: 21

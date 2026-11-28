@@ -23,6 +23,14 @@ import '../widgets/coder_preview_screen.dart';
 import 'coder_editor_screen.dart';
 import '../widgets/numi_skeleton.dart';
 
+String _coderProviderLabel(String? provider) => switch (provider) {
+  'nvidia-coder' => 'Nemotron Coder',
+  'codestral' => 'Codestral',
+  'pollinations-coder' => 'Qwen Coder',
+  'openrouter-coder' => 'OpenRouter Coder',
+  _ => 'Numination Coder',
+};
+
 class CoderPreviewState {
   final bool ready;
   final String? url;
@@ -660,6 +668,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       final data = ApiClient.decode(response) as Map<String, dynamic>;
 
       if (!mounted || token.isCancelled) return;
+
+      _coderProvider = data['provider']?.toString();
 
       final changed = data['changedFiles'] as List? ?? [];
       final deleted = data['deletedFiles'] as List? ?? [];
@@ -1769,9 +1779,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
               style: const TextStyle(fontSize: 16),
             ),
             Text(
-              _localDirectoryPath == null
-                  ? 'Mistral · Sandbox'
-                  : 'Mistral · Sandbox · Local',
+              '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
               style: const TextStyle(fontSize: 11),
             ),
           ],
