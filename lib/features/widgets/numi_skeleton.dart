@@ -53,8 +53,9 @@ class _NumiSkeletonState extends State<NumiSkeleton>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final base = scheme.surfaceContainerHighest.withValues(alpha: 0.76);
-    final panel = scheme.surfaceContainerHighest.withValues(alpha: 0.26);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final base = scheme.surfaceContainerHighest.withValues(alpha: 0.82);
+    final panel = scheme.surfaceContainerHighest.withValues(alpha: 0.34);
     final highlight = Color.alphaBlend(
       scheme.surface.withValues(alpha: 0.86),
       scheme.surfaceContainerHighest,
@@ -66,22 +67,30 @@ class _NumiSkeletonState extends State<NumiSkeleton>
             ? constraints.maxWidth.clamp(220.0, 760.0).toDouble()
             : MediaQuery.sizeOf(context).width.clamp(220.0, 760.0).toDouble();
         final content = _buildLayout(width, base, panel);
-        return AnimatedBuilder(
-          animation: _controller,
-          child: content,
-          builder: (context, child) {
-            final shift = -1.5 + (_controller.value * 3.0);
-            return ShaderMask(
-              blendMode: BlendMode.srcATop,
-              shaderCallback: (bounds) => LinearGradient(
-                begin: Alignment(shift, 0),
-                end: Alignment(shift + 1.15, 0),
-                colors: [base, highlight, base],
-                stops: const [0.22, 0.5, 0.78],
-              ).createShader(bounds),
-              child: child,
-            );
-          },
+        return Semantics(
+          liveRegion: true,
+          label: 'Cargando contenido',
+          child: ExcludeSemantics(
+            child: reduceMotion
+                ? content
+                : AnimatedBuilder(
+                    animation: _controller,
+                    child: content,
+                    builder: (context, child) {
+                      final shift = -1.7 + (_controller.value * 3.4);
+                      return ShaderMask(
+                        blendMode: BlendMode.srcATop,
+                        shaderCallback: (bounds) => LinearGradient(
+                          begin: Alignment(shift, 0),
+                          end: Alignment(shift + 1.25, 0),
+                          colors: [base, highlight, base],
+                          stops: const [0.18, 0.5, 0.82],
+                        ).createShader(bounds),
+                        child: child,
+                      );
+                    },
+                  ),
+          ),
         );
       },
     );

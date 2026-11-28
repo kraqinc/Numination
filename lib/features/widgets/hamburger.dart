@@ -517,8 +517,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.sparkles, color: palette.accent, size: 19),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 4),
                     Expanded(
                       child: Text(
                         'Numination',
@@ -608,82 +607,55 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   );
                 },
               ),
-              Theme(
-                data: Theme.of(context).copyWith(
-                  dividerColor: Colors.transparent,
-                  splashColor: palette.surfaceAlt,
-                  highlightColor: palette.surfaceAlt,
+              _DrawerItem(
+                icon: NumiIcons.description_outlined,
+                label: context.l10n.artifacts,
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) => ArtifactsScreen(desktopSheet: desktopSheet),
                 ),
-                child: ExpansionTile(
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                  childrenPadding: const EdgeInsets.only(left: 8),
-                  leading: Icon(
-                    LucideIcons.ellipsis,
-                    size: 19,
-                    color: palette.textSecondary,
-                  ),
-                  title: Text(
-                    english ? 'More' : 'Más',
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  children: [
-                    _DrawerItem(
-                      icon: NumiIcons.description_outlined,
-                      label: context.l10n.artifacts,
-                      color: palette.textPrimary,
-                      onTap: () => _openDrawerModule(
-                        (desktopSheet) =>
-                            ArtifactsScreen(desktopSheet: desktopSheet),
+              ),
+              _DrawerItem(
+                icon: NumiIcons.power_off_outlined,
+                label: context.l10n.connectors,
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) =>
+                      ConnectorsScreen(desktopSheet: desktopSheet),
+                ),
+              ),
+              _DrawerItem(
+                icon: NumiIcons.notifications_outlined,
+                label: context.l10n.notifications,
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) =>
+                      NotificationScreen(desktopSheet: desktopSheet),
+                ),
+              ),
+              _DrawerItem(
+                icon: LucideIcons.creditCard,
+                label: english ? 'Credits' : 'Créditos',
+                color: palette.textPrimary,
+                trailing: _creditsLoading
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: NumiLoadingAnimation(size: 18),
+                      )
+                    : _creditBalance == null
+                    ? null
+                    : Text(
+                        _formatCreditBalance(_creditBalance!),
+                        style: TextStyle(
+                          color: palette.accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    _DrawerItem(
-                      icon: NumiIcons.power_off_outlined,
-                      label: context.l10n.connectors,
-                      color: palette.textPrimary,
-                      onTap: () => _openDrawerModule(
-                        (desktopSheet) =>
-                            ConnectorsScreen(desktopSheet: desktopSheet),
-                      ),
-                    ),
-                    _DrawerItem(
-                      icon: NumiIcons.notifications_outlined,
-                      label: context.l10n.notifications,
-                      color: palette.textPrimary,
-                      onTap: () => _openDrawerModule(
-                        (desktopSheet) =>
-                            NotificationScreen(desktopSheet: desktopSheet),
-                      ),
-                    ),
-                    _DrawerItem(
-                      icon: LucideIcons.creditCard,
-                      label: english ? 'Credits' : 'Créditos',
-                      color: palette.textPrimary,
-                      trailing: _creditsLoading
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: NumiLoadingAnimation(size: 18),
-                            )
-                          : _creditBalance == null
-                          ? null
-                          : Text(
-                              _formatCreditBalance(_creditBalance!),
-                              style: TextStyle(
-                                color: palette.accent,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                      onTap: () => _openDrawerModule(
-                        (desktopSheet) =>
-                            CreditsHubScreen(desktopSheet: desktopSheet),
-                      ),
-                    ),
-                  ],
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) =>
+                      CreditsHubScreen(desktopSheet: desktopSheet),
                 ),
               ),
               Padding(

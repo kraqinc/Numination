@@ -380,30 +380,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   List<_PromptStarter> get _promptStarters {
     final english = AppErrorMessages.isEnglish;
-
-    return [
-      _PromptStarter(
-        label: english ? 'Learn something' : 'Aprender algo',
-        icon: LucideIcons.graduationCap,
-        prompt: english
-            ? 'Teach me something interesting and explain it simply.'
-            : 'Enséñame algo interesante y explícamelo de forma sencilla.',
-      ),
-      _PromptStarter(
-        label: english ? 'Create an image' : 'Crea una imagen',
-        icon: LucideIcons.image,
-        prompt: english
-            ? 'Create an image of [describe your idea].'
-            : 'Crea una imagen de [describe tu idea].',
-      ),
-      _PromptStarter(
-        label: english ? 'Write or edit' : 'Escribe o edita',
-        icon: LucideIcons.pencil,
-        prompt: english
-            ? 'Help me write or edit this text.'
-            : 'Ayúdame a escribir o editar este texto.',
-      ),
-    ];
+    final items = english
+        ? <(String, String, IconData)>[
+            ('Find me a book', 'Help me find a book about [topic].', LucideIcons.bookOpen),
+            ('Explain a concept', 'Explain [concept] with a clear example.', LucideIcons.lightbulb),
+            ('Plan my week', 'Help me plan my week around these priorities: [list].', LucideIcons.calendarDays),
+            ('Improve this text', 'Improve this text while keeping my tone: [text].', LucideIcons.pencil),
+            ('Debug my code', 'Help me find the bug in this code: [paste code].', LucideIcons.bug),
+            ('Learn a language', 'Create a short daily plan to learn [language].', LucideIcons.languages),
+            ('Summarize this', 'Summarize this in clear key points: [text].', LucideIcons.listChecks),
+            ('Brainstorm ideas', 'Give me 10 original ideas for [goal].', LucideIcons.lightbulb),
+            ('Write an email', 'Draft a concise email to [person] about [topic].', LucideIcons.mail),
+            ('Make a study guide', 'Make a study guide from these notes: [notes].', LucideIcons.graduationCap),
+            ('Compare options', 'Compare [option A] and [option B] for my needs: [needs].', LucideIcons.scale),
+            ('Create a recipe', 'Suggest a simple recipe using [ingredients].', LucideIcons.utensils),
+            ('Plan a trip', 'Plan a [number]-day trip to [place] on [budget].', LucideIcons.map),
+            ('Practice an interview', 'Interview me for a [role] position, one question at a time.', LucideIcons.messagesSquare),
+            ('Build a project plan', 'Break this project into practical steps: [project].', LucideIcons.kanban),
+            ('Translate naturally', 'Translate this to [language], keeping the tone natural: [text].', LucideIcons.languages),
+            ('Write a CV bullet', 'Turn this work into a strong CV bullet: [experience].', LucideIcons.briefcaseBusiness),
+            ('Explain this document', 'Explain the important parts of this document: [text].', LucideIcons.fileText),
+            ('Create a workout', 'Suggest a [duration]-minute workout for [goal and level].', LucideIcons.dumbbell),
+            ('Organize my notes', 'Organize these notes into a clear action plan: [notes].', LucideIcons.listTodo),
+          ]
+        : <(String, String, IconData)>[
+            ('Busca un libro', 'Ayúdame a buscar un libro sobre [tema].', LucideIcons.bookOpen),
+            ('Explícame un concepto', 'Explícame [concepto] con un ejemplo claro.', LucideIcons.lightbulb),
+            ('Planea mi semana', 'Ayúdame a organizar mi semana con estas prioridades: [lista].', LucideIcons.calendarDays),
+            ('Mejora este texto', 'Mejora este texto manteniendo mi tono: [texto].', LucideIcons.pencil),
+            ('Revisa mi código', 'Ayúdame a encontrar el error en este código: [pega el código].', LucideIcons.bug),
+            ('Aprende un idioma', 'Crea un plan diario corto para aprender [idioma].', LucideIcons.languages),
+            ('Resume esto', 'Resume esto en puntos clave y claros: [texto].', LucideIcons.listChecks),
+            ('Dame ideas', 'Dame 10 ideas originales para [objetivo].', LucideIcons.lightbulb),
+            ('Escribe un correo', 'Redacta un correo breve para [persona] sobre [tema].', LucideIcons.mail),
+            ('Crea una guía de estudio', 'Haz una guía de estudio con estas notas: [notas].', LucideIcons.graduationCap),
+            ('Compara opciones', 'Compara [opción A] y [opción B] según esto: [necesidades].', LucideIcons.scale),
+            ('Inventa una receta', 'Sugiere una receta sencilla con [ingredientes].', LucideIcons.utensils),
+            ('Planea un viaje', 'Planea un viaje de [días] a [lugar] con [presupuesto].', LucideIcons.map),
+            ('Practica una entrevista', 'Entrevístame para un puesto de [cargo], una pregunta a la vez.', LucideIcons.messagesSquare),
+            ('Organiza un proyecto', 'Divide este proyecto en pasos prácticos: [proyecto].', LucideIcons.kanban),
+            ('Traduce naturalmente', 'Traduce esto al [idioma] con un tono natural: [texto].', LucideIcons.languages),
+            ('Mejora mi CV', 'Convierte esta experiencia en un logro para mi CV: [experiencia].', LucideIcons.briefcaseBusiness),
+            ('Explícame este documento', 'Explícame las partes importantes de este documento: [texto].', LucideIcons.fileText),
+            ('Crea una rutina', 'Sugiere una rutina de [minutos] para [objetivo y nivel].', LucideIcons.dumbbell),
+            ('Ordena mis notas', 'Organiza estas notas en un plan de acción: [notas].', LucideIcons.listTodo),
+          ];
+    return [for (final item in items) _PromptStarter(label: item.$1, prompt: item.$2, icon: item.$3)];
   }
 
   void _selectPromptStarter(_PromptStarter starter) {
@@ -1918,8 +1940,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       backgroundColor: palette.background,
       drawer: desktop ? null : appDrawer,
       body: SafeArea(
-        child: Row(
+        child: Stack(
           children: [
+            Row(
+              children: [
             if (desktop)
               SizedBox(
                 width: 52,
@@ -1931,12 +1955,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         () => _desktopSidebarOpen = !_desktopSidebarOpen,
                       ),
                       icon: const Icon(LucideIcons.menu),
-                    ),
-                    const SizedBox(height: 4),
-                    IconButton(
-                      tooltip: 'Chat nuevo',
-                      onPressed: _startNewChat,
-                      icon: const Icon(LucideIcons.house),
                     ),
                     IconButton(
                       tooltip: 'Buscar chats',
@@ -1951,8 +1969,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ],
                 ),
               ),
-            if (desktop && _desktopSidebarOpen)
-              SizedBox(width: 304, child: appDrawer),
             Expanded(
               child: Column(
                 children: [
@@ -2179,6 +2195,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ],
               ),
             ),
+              ],
+            ),
+            if (desktop && _desktopSidebarOpen)
+              Positioned(
+                left: 52,
+                top: 0,
+                bottom: 0,
+                child: Material(
+                  elevation: 14,
+                  color: palette.surface,
+                  child: SizedBox(width: 304, child: appDrawer),
+                ),
+              ),
           ],
         ),
       ),
@@ -3134,6 +3163,33 @@ class _BottomInputBar extends ConsumerWidget {
                 ),
               ),
             ),
+          if (showPromptStarters)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: SizedBox(
+                height: 36,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: promptStarters.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 7),
+                  itemBuilder: (context, index) {
+                    final starter = promptStarters[index];
+                    return ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: Icon(starter.icon, size: 15),
+                      label: Text(starter.label),
+                      onPressed: () => onPromptSelected(starter),
+                      backgroundColor: palette.surfaceAlt,
+                      side: BorderSide(color: palette.border),
+                      labelStyle: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 12,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
@@ -3499,30 +3555,6 @@ class _BottomInputBar extends ConsumerWidget {
               ],
             ),
           ),
-          if (showPromptStarters)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final starter in promptStarters)
-                    TextButton.icon(
-                      onPressed: () => onPromptSelected(starter),
-                      icon: Icon(starter.icon, size: 16),
-                      label: Text(starter.label),
-                      style: TextButton.styleFrom(
-                        foregroundColor: palette.textSecondary,
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        minimumSize: const Size(0, 34),
-                      ),
-                    ),
-                ],
-              ),
-            ),
         ],
       ),
     );
