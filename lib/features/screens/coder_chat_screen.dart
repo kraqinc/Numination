@@ -2257,15 +2257,24 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                     ? _buildWorkHome(palette)
                     : Row(
                         children: [
+                          if (desktop) const SizedBox(width: 20),
                           if (desktop)
                             SizedBox(
                               width: 270,
                               child: _buildDesktopFilesPane(palette),
                             ),
+                          if (desktop) const SizedBox(width: 12),
                           if (desktop)
                             Expanded(
                               flex: 11,
-                              child: _desktopSelectedFile == null
+                              child: Container(
+                                clipBehavior: desktop ? Clip.antiAlias : Clip.none,
+                                decoration: desktop ? BoxDecoration(
+                                  color: palette.surface,
+                                  border: Border.all(color: palette.border),
+                                  borderRadius: BorderRadius.circular(16),
+                                ) : null,
+                                child: _desktopSelectedFile == null
                                   ? Container(
                                       color: palette.background,
                                       alignment: Alignment.center,
@@ -2283,7 +2292,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             style: TextStyle(
                                               color: palette.textSecondary,
                                               fontSize: 13,
-                                            ),
+                                    ),
                                           ),
                                         ],
                                       ),
@@ -2296,10 +2305,19 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                       embedded: true,
                                       onFileChanged: _updateDesktopFile,
                                     ),
-                            ),
+                                ),
+                              ),
+                          if (desktop) const SizedBox(width: 12),
                           Expanded(
                             flex: 10,
-                            child: Column(
+                            child: Container(
+                              clipBehavior: desktop ? Clip.antiAlias : Clip.none,
+                              decoration: desktop ? BoxDecoration(
+                                color: palette.surface,
+                                border: Border.all(color: palette.border),
+                                borderRadius: BorderRadius.circular(16),
+                              ) : null,
+                              child: Column(
                               children: [
                                 if (desktop)
                                   Container(
@@ -2325,7 +2343,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                'Agente Numination',
+                                                'Conversación con Coder',
                                                 style: TextStyle(
                                                   color: palette.textPrimary,
                                                   fontSize: 12,
@@ -2334,7 +2352,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
-                                                'El agente trabaja sobre tu proyecto seleccionado.',
+                                                'Coder puede analizar y aplicar cambios en los archivos del proyecto.',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -2745,6 +2763,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                               ],
                             ),
                           ),
+                          ),
+                          if (desktop) const SizedBox(width: 20),
                         ],
                       ),
               ),
@@ -2764,7 +2784,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           Icon(LucideIcons.sparkles, size: 28, color: palette.accent),
           const SizedBox(height: 14),
           Text(
-            'Agente Numination',
+            'Conversación con Coder',
             style: TextStyle(
               color: palette.textPrimary,
               fontSize: 16,
@@ -2773,7 +2793,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Describe un cambio y Coder trabajará sobre los archivos del proyecto.',
+            'Describe qué quieres construir, revisar o corregir en este proyecto.',
             textAlign: TextAlign.center,
             style: TextStyle(color: palette.textSecondary, fontSize: 12),
           ),

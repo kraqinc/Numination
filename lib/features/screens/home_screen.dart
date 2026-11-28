@@ -131,7 +131,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   String? _mentionLoadError;
   DateTime? _mentionConnectorsLoadedAt;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  bool _desktopSidebarOpen = true;
   final FocusNode _messageFocusNode = FocusNode();
   final stt.SpeechToText _speech = stt.SpeechToText();
 
@@ -1831,7 +1830,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     final availableModes =
         ref.watch(aiModesControllerProvider).value ?? const <AiModeConfig>[];
-    final desktop = MediaQuery.sizeOf(context).width >= 1100;
     final appDrawer = AppDrawer(
       email: email,
       avatarUrl: _profile?.avatarUrl,
@@ -1842,7 +1840,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       onSelectChat: _openChat,
       onNewChat: _startNewChat,
       onChatDeleted: _onChatDeleted,
-      desktopSidebar: desktop,
+      desktopSidebar: false,
     );
 
     ref.listen(aiModesControllerProvider, (previous, next) {
@@ -1938,24 +1936,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: palette.background,
-      drawer: desktop ? null : appDrawer,
+      drawer: appDrawer,
       body: SafeArea(
         child: Row(
           children: [
-            if (desktop && _desktopSidebarOpen)
-              SizedBox(width: 304, child: appDrawer),
             Expanded(
               child: Column(
                 children: [
                   _TopBar(
                     onMenuTap: () {
-                      if (desktop) {
-                        setState(
-                          () => _desktopSidebarOpen = !_desktopSidebarOpen,
-                        );
-                      } else {
-                        _scaffoldKey.currentState?.openDrawer();
-                      }
+                      _scaffoldKey.currentState?.openDrawer();
                     },
                     onSearchTap: _openSearch,
                     onGhostTap: _openGhostChat,
