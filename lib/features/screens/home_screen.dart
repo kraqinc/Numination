@@ -2222,16 +2222,27 @@ class _EmptyState extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.asset(
+                'assets/images/logo/logo_n.png',
+                width: 44,
+                height: 44,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(height: 20),
             Text(
-              '¿Qué vamos a resolver hoy?',
+              'Listo cuando quieras.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: palette.textPrimary,
-                fontSize: 21,
-                fontWeight: FontWeight.w700,
+                fontSize: 25,
+                fontWeight: FontWeight.w500,
+                letterSpacing: -0.5,
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Text(
               'Escribe una pregunta o empieza con una idea.',
               textAlign: TextAlign.center,
