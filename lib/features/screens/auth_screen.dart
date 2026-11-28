@@ -26,6 +26,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _passwordFocus = FocusNode();
 
   bool _passwordStep = false;
+  bool _showEmailForm = false;
   bool _isLoading = false;
   bool _showPassword = false;
   bool _isSendingReset = false;
@@ -36,7 +37,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   static const _navy = Color(0xFF1E2A4B);
   static const _muted = Color(0xFF7C8094);
   static const _line = Color(0xFFE2E4EE);
-  static const _leftBg = Color(0xFFF7F4FD);
 
   @override
   void dispose() {
@@ -80,6 +80,29 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _emailFocus.requestFocus();
+    });
+  }
+
+  void _useEmailSignIn() {
+    setState(() {
+      _showEmailForm = true;
+      _errorText = null;
+      _successText = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _emailFocus.requestFocus();
+    });
+  }
+
+  void _backToSignInOptions() {
+    setState(() {
+      _showEmailForm = false;
+      _passwordStep = false;
+      _emailController.clear();
+      _passwordController.clear();
+      _errorText = null;
+      _successText = null;
+      _showPassword = false;
     });
   }
 
@@ -376,138 +399,134 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   Widget _buildForm({required bool desktop}) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 492),
+        constraints: const BoxConstraints(maxWidth: 400),
         child: SingleChildScrollView(
           padding: EdgeInsets.symmetric(
-            horizontal: desktop ? 26 : 20,
-            vertical: desktop ? 28 : 24,
+            horizontal: desktop ? 32 : 24,
+            vertical: desktop ? 44 : 24,
           ),
-          child: Container(
-            width: double.infinity,
-            padding: EdgeInsets.fromLTRB(
-              desktop ? 40 : 25,
-              desktop ? 46 : 34,
-              desktop ? 40 : 25,
-              desktop ? 42 : 30,
-            ),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: const Color(0xFFF4F0FD)),
-              boxShadow: desktop
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x335440A0),
-                        blurRadius: 62,
-                        offset: Offset(0, 25),
-                      ),
-                    ]
-                  : const [],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Welcome back',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: _ink,
-                    fontSize: 31,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -1.1,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const _NuminationMark(size: 42),
+              const SizedBox(height: 28),
+              Text(
+                _showEmailForm
+                    ? (_passwordStep
+                          ? 'Te damos la bienvenida'
+                          : 'Inicia sesión')
+                    : 'Inicia sesión en\nNumination',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: desktop ? 30 : 27,
+                  height: 1.16,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.8,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _showEmailForm && _passwordStep
+                    ? _emailController.text.trim()
+                    : 'Elige cómo quieres continuar',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: _muted,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+              const SizedBox(height: 32),
+              if (!_showEmailForm) ...[
+                _authOptionButton(
+                  label: 'Continuar con Google',
+                  icon: Image.asset(
+                    'assets/images/google.png',
+                    width: 20,
+                    height: 20,
+                  ),
+                  onPressed: _onGoogleSignIn,
+                  primary: true,
+                ),
+                const SizedBox(height: 11),
+                _authOptionButton(
+                  label: 'Continuar con GitHub',
+                  icon: Image.asset(
+                    'assets/images/github.png',
+                    width: 20,
+                    height: 20,
+                  ),
+                  onPressed: _onGithubSignIn,
+                ),
+                const SizedBox(height: 11),
+                _authOptionButton(
+                  label: 'Usar correo electrónico',
+                  icon: const Icon(Icons.mail_outline_rounded, size: 20),
+                  onPressed: _useEmailSignIn,
+                ),
+              ] else if (!_passwordStep)
+                _field(
+                  controller: _emailController,
+                  focusNode: _emailFocus,
+                  hint: 'Correo electrónico',
+                  icon: Icons.mail_outline_rounded,
+                  keyboardType: TextInputType.emailAddress,
+                  action: TextInputAction.continueAction,
+                  onSubmitted: (_) => _continueWithEmail(),
+                )
+              else ...[
+                _field(
+                  controller: _passwordController,
+                  focusNode: _passwordFocus,
+                  hint: 'Contraseña',
+                  icon: Icons.lock_outline_rounded,
+                  obscure: !_showPassword,
+                  action: TextInputAction.done,
+                  onSubmitted: (_) => _signInWithPassword(),
+                  suffix: IconButton(
+                    tooltip: _showPassword
+                        ? 'Ocultar contraseña'
+                        : 'Mostrar contraseña',
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                    icon: Icon(
+                      _showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      color: const Color(0xFF8B8FA3),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 9),
+              ],
+              if (_errorText != null) ...[
+                const SizedBox(height: 10),
                 Text(
-                  'Sign in to continue to Numination',
+                  _errorText!,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    color: _muted,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w500,
+                    color: Color(0xFFCE3434),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 34),
-                if (!_passwordStep)
-                  _field(
-                    controller: _emailController,
-                    focusNode: _emailFocus,
-                    hint: 'Correo electrónico',
-                    icon: Icons.mail_outline_rounded,
-                    keyboardType: TextInputType.emailAddress,
-                    action: TextInputAction.continueAction,
-                    onSubmitted: (_) => _continueWithEmail(),
-                  )
-                else ...[
-                  _field(
-                    controller: _passwordController,
-                    focusNode: _passwordFocus,
-                    hint: 'Contraseña',
-                    icon: Icons.lock_outline_rounded,
-                    obscure: !_showPassword,
-                    action: TextInputAction.done,
-                    onSubmitted: (_) => _signInWithPassword(),
-                    suffix: IconButton(
-                      tooltip: _showPassword
-                          ? 'Ocultar contraseña'
-                          : 'Mostrar contraseña',
-                      onPressed: () =>
-                          setState(() => _showPassword = !_showPassword),
-                      icon: Icon(
-                        _showPassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        color: const Color(0xFF8B8FA3),
-                      ),
-                    ),
+              ],
+              if (_successText != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _successText!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: _navy,
+                    fontSize: 13,
+                    height: 1.4,
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _isLoading ? null : _useAnotherEmail,
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF85899C),
-                        padding: const EdgeInsets.only(top: 8, left: 2),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                      label: const Text(
-                        'Usar otro correo',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                if (_errorText != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _errorText!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Color(0xFFCE3434),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-                if (_successText != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _successText!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: _navy,
-                      fontSize: 13,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 22),
+                ),
+              ],
+              if (_showEmailForm) ...[
+                const SizedBox(height: 16),
                 SizedBox(
-                  height: 62,
+                  height: 54,
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: _isLoading
@@ -516,9 +535,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                               ? _signInWithPassword
                               : _continueWithEmail),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _navy,
+                      backgroundColor: const Color(0xFF191A1B),
                       foregroundColor: Colors.white,
-                      disabledBackgroundColor: _navy.withValues(alpha: 0.72),
+                      disabledBackgroundColor: const Color(0xFF777777),
                       elevation: 0,
                       shape: const StadiumBorder(),
                     ),
@@ -528,24 +547,37 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             height: 22,
                             child: NumiLoadingAnimation(),
                           )
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: const [
-                              Text(
-                                'Continuar',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              SizedBox(width: 10),
-                              Icon(Icons.arrow_forward_rounded, size: 20),
-                            ],
+                        : const Text(
+                            'Continuar',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                   ),
                 ),
+                if (!_passwordStep) ...[
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: _isLoading ? null : _backToSignInOptions,
+                    child: const Text('Otras opciones de inicio de sesión'),
+                  ),
+                ],
                 if (_passwordStep) ...[
-                  const SizedBox(height: 7),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _isLoading ? null : _useAnotherEmail,
+                      style: TextButton.styleFrom(
+                        foregroundColor: _muted,
+                        padding: const EdgeInsets.only(top: 8, left: 2),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      icon: const Icon(Icons.arrow_back_rounded, size: 15),
+                      label: const Text('Usar otro correo'),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
                   TextButton(
                     onPressed: _isLoading || _isSendingReset
                         ? null
@@ -562,343 +594,89 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 32),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _socialButton(
-                      asset: 'assets/images/google.png',
-                      label: 'Continuar con Google',
-                      onPressed: _onGoogleSignIn,
-                    ),
-                    const SizedBox(width: 14),
-                    _socialButton(
-                      asset: 'assets/images/github.png',
-                      label: 'Continuar con GitHub',
-                      onPressed: _onGithubSignIn,
-                      dark: true,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 30),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  children: [
-                    const Text(
-                      "Don't have an account? ",
-                      style: TextStyle(color: Color(0xFF6F7387), fontSize: 14),
-                    ),
-                    GestureDetector(
-                      onTap: _isLoading
-                          ? null
-                          : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const CreateAccountScreen(),
-                              ),
+              ],
+              const SizedBox(height: 28),
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  const Text(
+                    '¿No tienes una cuenta? ',
+                    style: TextStyle(color: Color(0xFF6F7387), fontSize: 14),
+                  ),
+                  GestureDetector(
+                    onTap: _isLoading
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const CreateAccountScreen(),
                             ),
-                      child: const Text(
-                        'Sign up',
-                        style: TextStyle(
-                          color: _ink,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          decoration: TextDecoration.underline,
-                          decorationThickness: 1.4,
-                        ),
+                          ),
+                    child: const Text(
+                      'Regístrate',
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        decoration: TextDecoration.underline,
+                        decorationThickness: 1.4,
                       ),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 26),
+              const Text(
+                'Al continuar, aceptas los Términos de uso y la Política de privacidad de Numination.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF85899C),
+                  fontSize: 11,
+                  height: 1.45,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _socialButton({
-    required String asset,
+  Widget _authOptionButton({
+    required Widget icon,
     required String label,
     required VoidCallback onPressed,
-    bool dark = false,
+    bool primary = false,
   }) {
-    return Tooltip(
-      message: label,
-      child: SizedBox(
-        width: 64,
-        height: 64,
-        child: OutlinedButton(
-          onPressed: _isLoading ? null : onPressed,
-          style: OutlinedButton.styleFrom(
-            backgroundColor: Colors.white,
-            foregroundColor: dark ? const Color(0xFF0B0D12) : _ink,
-            side: const BorderSide(color: Color(0xFFE4E6EF)),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(19),
-            ),
-            padding: const EdgeInsets.all(15),
+    return SizedBox(
+      height: 52,
+      width: double.infinity,
+      child: OutlinedButton(
+        onPressed: _isLoading ? null : onPressed,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: primary ? const Color(0xFF191A1B) : Colors.white,
+          foregroundColor: primary ? Colors.white : _ink,
+          side: BorderSide(
+            color: primary ? const Color(0xFF191A1B) : const Color(0xFFE1E1E1),
           ),
-          child: Image.asset(asset, fit: BoxFit.contain),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
         ),
-      ),
-    );
-  }
-
-  Widget _buildHeroPanel() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final height = constraints.maxHeight;
-
-        return Container(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(-0.78, -0.9),
-              radius: 1.65,
-              colors: [Color(0xFFFCFAFF), Color(0xFFF8F4FF), Color(0xFFE6DCFF)],
-              stops: [0, 0.52, 1],
+        child: Row(
+          children: [
+            SizedBox(width: 22, height: 22, child: icon),
+            Expanded(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ),
-          ),
-          child: ClipRect(
-            child: Stack(
-              children: [
-                Positioned(
-                  right: -120,
-                  top: -135,
-                  child: _circle(420, Colors.white.withValues(alpha: 0.22)),
-                ),
-                Positioned(
-                  right: -75,
-                  top: 24,
-                  child: Container(
-                    width: 380,
-                    height: 380,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.55),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: -190,
-                  bottom: -250,
-                  child: _circle(
-                    630,
-                    const Color(0xFF9276FF).withValues(alpha: 0.32),
-                  ),
-                ),
-
-                // Logotipo construido mediante CustomPainter.
-                Positioned(
-                  left: 60,
-                  top: 34,
-                  child: Row(
-                    children: [
-                      const _NuminationMark(size: 40),
-                      const SizedBox(width: 11),
-                      const Text(
-                        'Numination.',
-                        style: TextStyle(
-                          color: Color(0xFF101116),
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.8,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Título.
-                Positioned(
-                  left: 86,
-                  top: height * 0.235,
-                  right: 15,
-                  child: RichText(
-                    text: const TextSpan(
-                      children: [
-                        TextSpan(
-                          text: 'Welcome to\n',
-                          style: TextStyle(color: Color(0xFF101116)),
-                        ),
-                        TextSpan(
-                          text: 'Numination.',
-                          style: TextStyle(color: Color(0xFF39318F)),
-                        ),
-                      ],
-                      style: TextStyle(
-                        fontSize: 60,
-                        height: 1.02,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -2.5,
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Subtítulo.
-                Positioned(
-                  left: 86,
-                  top: height * 0.485,
-                  right: 20,
-                  child: const Text(
-                    'Your ideas. Your intelligence.\nYour possibilities.',
-                    style: TextStyle(
-                      color: Color(0xFF5B5E78),
-                      fontSize: 19,
-                      height: 1.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-
-                // ROBOT: 100 % Flutter, sin ghost.png.
-                Positioned(
-                  right: -5,
-                  bottom: -62,
-                  width: width * 0.44,
-                  height: height * 0.92,
-                  child: const _NumiRobot(),
-                ),
-
-                // Tarjeta flotante superior.
-                Positioned(
-                  right: 30,
-                  top: height * 0.19,
-                  child: _glassCard(
-                    width: 180,
-                    angle: 0.11,
-                    child: const Row(
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_rounded,
-                          color: Color(0xFF8F74F7),
-                          size: 35,
-                        ),
-                        SizedBox(width: 13),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              _SkeletonLine(widthFactor: 1),
-                              SizedBox(height: 8),
-                              _SkeletonLine(widthFactor: 0.68),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Tarjeta flotante de código.
-                Positioned(
-                  left: width * 0.23,
-                  bottom: height * 0.23,
-                  child: _glassCard(
-                    width: 150,
-                    angle: -0.14,
-                    child: const Icon(
-                      Icons.code_rounded,
-                      color: Color(0xFF8B74F8),
-                      size: 38,
-                    ),
-                  ),
-                ),
-
-                // Etiqueta inferior.
-                Positioned(
-                  left: 36,
-                  bottom: 23,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 23,
-                      vertical: 18,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xE6232B53),
-                      borderRadius: BorderRadius.circular(21),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.16),
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x55221B52),
-                          blurRadius: 36,
-                          offset: Offset(0, 15),
-                        ),
-                      ],
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.bolt_rounded, color: Colors.white, size: 27),
-                        SizedBox(width: 13),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'AI without limits.',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            SizedBox(height: 3),
-                            Text(
-                              'Create. Think. Build.',
-                              style: TextStyle(
-                                color: Color(0xD9FFFFFF),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _circle(double size, Color color) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-  );
-
-  Widget _glassCard({
-    required double width,
-    required double angle,
-    required Widget child,
-  }) {
-    return Transform.rotate(
-      angle: angle,
-      child: Container(
-        width: width,
-        padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 23),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.48),
-          borderRadius: BorderRadius.circular(23),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.78)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x334C37A8),
-              blurRadius: 35,
-              offset: Offset(0, 13),
-            ),
+            const SizedBox(width: 22),
           ],
         ),
-        child: child,
       ),
     );
   }
@@ -909,295 +687,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       backgroundColor: Colors.white,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final desktop =
-              constraints.maxWidth >= 960 && constraints.maxHeight >= 560;
-          if (!desktop) {
-            return SafeArea(
-              child: Container(
-                width: double.infinity,
-                color: Colors.white,
-                child: _buildForm(desktop: false),
-              ),
-            );
-          }
-
           return SafeArea(
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 9,
-                  child: Container(
-                    color: _leftBg,
-                    child: _buildForm(desktop: true),
-                  ),
-                ),
-                Expanded(flex: 11, child: _buildHeroPanel()),
-              ],
+            child: SizedBox.expand(
+              child: _buildForm(
+                desktop:
+                    constraints.maxWidth >= 600 && constraints.maxHeight >= 600,
+              ),
             ),
           );
         },
       ),
     );
   }
-}
-
-class _NumiRobot extends StatelessWidget {
-  const _NumiRobot();
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final w = constraints.maxWidth;
-        final h = constraints.maxHeight;
-        final headHeight = h * 0.47;
-
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            // Cuerpo y laterales oscuros.
-            Positioned(
-              left: w * 0.05,
-              right: w * 0.05,
-              bottom: -h * 0.06,
-              height: h * 0.49,
-              child: Stack(
-                children: [
-                  Positioned(
-                    left: 0,
-                    bottom: 0,
-                    width: w * 0.25,
-                    height: h * 0.43,
-                    child: Transform.rotate(
-                      angle: -0.13,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF202031),
-                          borderRadius: BorderRadius.circular(65),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    width: w * 0.25,
-                    height: h * 0.43,
-                    child: Transform.rotate(
-                      angle: 0.13,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF202031),
-                          borderRadius: BorderRadius.circular(65),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: w * 0.12,
-                    right: w * 0.12,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Color(0xFFFFFFFF), Color(0xFFF3EEFF)],
-                        ),
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(105),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: w * 0.33,
-                    right: w * 0.33,
-                    top: h * 0.035,
-                    height: h * 0.22,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF7F3FF),
-                        borderRadius: BorderRadius.circular(29),
-                      ),
-                      child: const Center(child: _NuminationMark(size: 40)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Cuello.
-            Positioned(
-              left: w * 0.40,
-              top: headHeight * 0.78,
-              width: w * 0.20,
-              height: h * 0.17,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF28263E),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-            Positioned(
-              left: w * 0.36,
-              top: headHeight * 0.91,
-              width: w * 0.28,
-              height: h * 0.07,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAE4FF),
-                  borderRadius: BorderRadius.circular(30),
-                ),
-              ),
-            ),
-
-            // Orejas violetas.
-            Positioned(
-              left: 0,
-              top: headHeight * 0.30,
-              width: w * 0.23,
-              height: headHeight * 0.46,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF7654F7), Color(0xFFB08AFF)],
-                  ),
-                  borderRadius: BorderRadius.circular(38),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x667E56FF), blurRadius: 20),
-                  ],
-                ),
-              ),
-            ),
-            Positioned(
-              right: 0,
-              top: headHeight * 0.30,
-              width: w * 0.23,
-              height: headHeight * 0.46,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFB08AFF), Color(0xFF7654F7)],
-                  ),
-                  borderRadius: BorderRadius.circular(38),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x667E56FF), blurRadius: 20),
-                  ],
-                ),
-              ),
-            ),
-
-            // Cabeza blanca.
-            Positioned(
-              left: w * 0.07,
-              right: w * 0.07,
-              top: 0,
-              height: headHeight,
-              child: Container(
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Colors.white, Color(0xFFF0EAFF)],
-                  ),
-                  borderRadius: BorderRadius.circular(100),
-                  border: Border.all(color: Colors.white, width: 4),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x447E60DC),
-                      blurRadius: 35,
-                      offset: Offset(0, 18),
-                    ),
-                  ],
-                ),
-                child: Stack(
-                  children: [
-                    // Visor negro.
-                    Positioned(
-                      left: w * 0.055,
-                      right: w * 0.055,
-                      top: headHeight * 0.15,
-                      bottom: headHeight * 0.14,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xFF29283D), Color(0xFF090916)],
-                          ),
-                          borderRadius: BorderRadius.circular(100),
-                          boxShadow: const [
-                            BoxShadow(color: Color(0x55302A59), blurRadius: 15),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Ojo izquierdo.
-                    Positioned(
-                      left: w * 0.22,
-                      top: headHeight * 0.53,
-                      width: w * 0.15,
-                      height: headHeight * 0.12,
-                      child: const CustomPaint(painter: _RobotEyePainter()),
-                    ),
-
-                    // Ojo derecho.
-                    Positioned(
-                      right: w * 0.22,
-                      top: headHeight * 0.53,
-                      width: w * 0.15,
-                      height: headHeight * 0.12,
-                      child: const CustomPaint(painter: _RobotEyePainter()),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _RobotEyePainter extends CustomPainter {
-  const _RobotEyePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(size.width * 0.08, size.height * 0.82)
-      ..quadraticBezierTo(
-        size.width * 0.50,
-        -size.height * 0.12,
-        size.width * 0.92,
-        size.height * 0.82,
-      );
-
-    final glow = Paint()
-      ..color = const Color(0xFF9362FF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 17
-      ..strokeCap = StrokeCap.round
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
-
-    canvas.drawPath(path, glow);
-
-    final stroke = Paint()
-      ..color = const Color(0xFFAA82FF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-
-    canvas.drawPath(path, stroke);
-  }
-
-  @override
-  bool shouldRepaint(covariant _RobotEyePainter oldDelegate) => false;
 }
 
 class _NuminationMark extends StatelessWidget {
@@ -1263,26 +764,4 @@ class _NuminationMarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _NuminationMarkPainter oldDelegate) => false;
-}
-
-class _SkeletonLine extends StatelessWidget {
-  const _SkeletonLine({required this.widthFactor});
-  final double widthFactor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: widthFactor,
-        child: Container(
-          height: 7,
-          decoration: BoxDecoration(
-            color: const Color(0x337A60E8),
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-      ),
-    );
-  }
 }

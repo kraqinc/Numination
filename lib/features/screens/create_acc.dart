@@ -25,7 +25,6 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
   bool _isLoading = false;
   String? _errorText;
 
-  static const _bg = Color(0xFFF7F9F8);
   static const _navy = Color(0xFF16325C);
   static const _ink = Color(0xFF111111);
   static const _muted = Color(0xFF8A8A8A);
@@ -111,169 +110,156 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: Colors.white,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
+            return Center(
               child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 12),
-
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      onPressed: _isLoading
-                          ? null
-                          : () => Navigator.of(context).pop(),
-                      icon: const Icon(
-                        NumiIcons.arrow_back,
-                        color: _ink,
-                        size: 24,
-                      ),
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    const Text(
-                      'Create your\naccount',
-                      style: TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.w800,
-                        height: 1.12,
-                        letterSpacing: -0.6,
-                        color: _ink,
-                      ),
-                    ),
-
-                    const SizedBox(height: 8),
-
-                    const Text(
-                      'Join Numination in a few seconds',
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: _muted,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-
-                    const SizedBox(height: 36),
-
-                    _buildField(
-                      controller: _emailController,
-                      hint: 'Correo electrónico',
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      prefixIcon: Icons.mail_outline_rounded,
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _buildField(
-                      controller: _passwordController,
-                      hint: 'Contraseña',
-                      obscureText: _obscurePassword,
-                      textInputAction: TextInputAction.next,
-                      prefixIcon: Icons.lock_outline_rounded,
-                      suffix: IconButton(
-                        icon: Icon(
-                          _obscurePassword
-                              ? NumiIcons.visibility_outlined
-                              : NumiIcons.visibility_off_outlined,
-                          color: _muted,
-                          size: 22,
-                        ),
-                        onPressed: _isLoading
-                            ? null
-                            : () {
-                                setState(() {
-                                  _obscurePassword = !_obscurePassword;
-                                });
-                              },
-                      ),
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    _buildField(
-                      controller: _confirmController,
-                      hint: 'Confirmar contraseña',
-                      obscureText: _obscureConfirm,
-                      textInputAction: TextInputAction.done,
-                      prefixIcon: Icons.lock_outline_rounded,
-                      onSubmitted: (_) => _onCreateAccount(),
-                      suffix: IconButton(
-                        icon: Icon(
-                          _obscureConfirm
-                              ? NumiIcons.visibility_outlined
-                              : NumiIcons.visibility_off_outlined,
-                          color: _muted,
-                          size: 22,
-                        ),
-                        onPressed: _isLoading
-                            ? null
-                            : () {
-                                setState(() {
-                                  _obscureConfirm = !_obscureConfirm;
-                                });
-                              },
-                      ),
-                    ),
-
-                    if (_errorText != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _errorText!,
-                        style: const TextStyle(
-                          color: _error,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-
-                    const SizedBox(height: 28),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : _onCreateAccount,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _navy,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: _navy.withValues(alpha: 0.7),
-                          disabledForegroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(28),
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 26,
+                    vertical: 28,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: _isLoading
+                              ? null
+                              : () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            NumiIcons.arrow_back,
+                            color: _ink,
+                            size: 22,
                           ),
                         ),
-                        child: _isLoading
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: NumiLoadingAnimation(),
-                              )
-                            : const Text(
-                                'Create account',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.1,
-                                ),
-                              ),
                       ),
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    Center(
-                      child: GestureDetector(
+                      const SizedBox(height: 18),
+                      Image.asset(
+                        'assets/images/logo/logo_n.png',
+                        width: 42,
+                        height: 42,
+                      ),
+                      const SizedBox(height: 24),
+                      const Text(
+                        'Crea tu cuenta',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 29,
+                          fontWeight: FontWeight.w600,
+                          height: 1.16,
+                          letterSpacing: -0.8,
+                          color: _ink,
+                        ),
+                      ),
+                      const SizedBox(height: 9),
+                      const Text(
+                        'Únete a Numination en unos segundos',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 15, color: _muted),
+                      ),
+                      const SizedBox(height: 30),
+                      _buildField(
+                        controller: _emailController,
+                        hint: 'Correo electrónico',
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        prefixIcon: Icons.mail_outline_rounded,
+                      ),
+                      const SizedBox(height: 12),
+                      _buildField(
+                        controller: _passwordController,
+                        hint: 'Contraseña',
+                        obscureText: _obscurePassword,
+                        textInputAction: TextInputAction.next,
+                        prefixIcon: Icons.lock_outline_rounded,
+                        suffix: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? NumiIcons.visibility_outlined
+                                : NumiIcons.visibility_off_outlined,
+                            color: _muted,
+                            size: 22,
+                          ),
+                          onPressed: _isLoading
+                              ? null
+                              : () => setState(
+                                  () => _obscurePassword = !_obscurePassword,
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildField(
+                        controller: _confirmController,
+                        hint: 'Confirmar contraseña',
+                        obscureText: _obscureConfirm,
+                        textInputAction: TextInputAction.done,
+                        prefixIcon: Icons.lock_outline_rounded,
+                        onSubmitted: (_) => _onCreateAccount(),
+                        suffix: IconButton(
+                          icon: Icon(
+                            _obscureConfirm
+                                ? NumiIcons.visibility_outlined
+                                : NumiIcons.visibility_off_outlined,
+                            color: _muted,
+                            size: 22,
+                          ),
+                          onPressed: _isLoading
+                              ? null
+                              : () => setState(
+                                  () => _obscureConfirm = !_obscureConfirm,
+                                ),
+                        ),
+                      ),
+                      if (_errorText != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _errorText!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: _error,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: ElevatedButton(
+                          onPressed: _isLoading ? null : _onCreateAccount,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF191A1B),
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: const Color(0xFF777777),
+                            disabledForegroundColor: Colors.white,
+                            elevation: 0,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: _isLoading
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: NumiLoadingAnimation(),
+                                )
+                              : const Text(
+                                  'Crear cuenta',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      GestureDetector(
                         onTap: _isLoading
                             ? null
                             : () => Navigator.of(context).pop(),
@@ -281,9 +267,9 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
                           TextSpan(
                             style: TextStyle(fontSize: 14, color: _muted),
                             children: [
-                              TextSpan(text: 'Already have an account? '),
+                              TextSpan(text: '¿Ya tienes una cuenta? '),
                               TextSpan(
-                                text: 'Log in',
+                                text: 'Inicia sesión',
                                 style: TextStyle(
                                   color: _ink,
                                   fontWeight: FontWeight.w700,
@@ -294,10 +280,18 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
                           ),
                         ),
                       ),
-                    ),
-
-                    const SizedBox(height: 32),
-                  ],
+                      const SizedBox(height: 24),
+                      const Text(
+                        'Al crear una cuenta, aceptas los Términos de uso y la Política de privacidad de Numination.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _muted,
+                          fontSize: 11,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );
