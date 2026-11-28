@@ -134,6 +134,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   bool _speechAvailable = false;
   String? _localDirectoryPath;
   bool _showFiles = false;
+  FileItem? _desktopSelectedFile;
   bool _overthink = false;
   bool _hasChanges = false;
   final List<String> _lastChangedPaths = [];
@@ -1301,7 +1302,29 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   }
 
   void _previewFile(FileItem file) {
+    if (MediaQuery.sizeOf(context).width >= 1100) {
+      if (!file.isDirectory) setState(() => _desktopSelectedFile = file);
+      return;
+    }
     unawaited(_openCodeEditor(file));
+  }
+
+  void _updateDesktopFile(FileItem editedFile) {
+    setState(() {
+      final index = _files.indexWhere((item) => item.id == editedFile.id);
+      if (index >= 0) {
+        _files[index] = editedFile;
+      } else {
+        _files.add(editedFile);
+      }
+      _lastDeletedPaths.remove(editedFile.path);
+      if (!_lastChangedPaths.contains(editedFile.path)) {
+        _lastChangedPaths.add(editedFile.path);
+      }
+      _hasChanges = true;
+      _publishedBranch = null;
+      _desktopSelectedFile = editedFile;
+    });
   }
 
   Future<void> _openCodeEditor(FileItem file) async {
@@ -1879,6 +1902,41 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           children: [
             if (desktop)
               SizedBox(width: 278, child: _buildDesktopFilesPane(palette)),
+            if (desktop)
+              SizedBox(
+                width: 420,
+                child: _desktopSelectedFile == null
+                    ? Container(
+                        color: palette.background,
+                        alignment: Alignment.center,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.fileCode2,
+                              size: 30,
+                              color: palette.textSecondary,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Selecciona un archivo para editarlo',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : CoderEditorScreen(
+                        key: ValueKey(_desktopSelectedFile!.id),
+                        projectId: widget.projectId,
+                        projectName: widget.projectName,
+                        file: _desktopSelectedFile!,
+                        embedded: true,
+                        onFileChanged: _updateDesktopFile,
+                      ),
+              ),
             Expanded(
               child: Column(
                 children: [
