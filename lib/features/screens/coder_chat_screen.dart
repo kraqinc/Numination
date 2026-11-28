@@ -122,6 +122,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   String? _chatId;
   String? _errorText;
   String? _savedZipPath;
+  String? _coderProvider;
 
   bool _loadingFiles = true;
   bool _loadingMessages = false;
