@@ -23,6 +23,7 @@ import '../widgets/ai_response.dart';
 import '../widgets/coder_preview_screen.dart';
 import 'coder_editor_screen.dart';
 import 'projects_screen.dart';
+import 'plans_screen.dart';
 import '../widgets/numi_skeleton.dart';
 
 String _coderProviderLabel(String? provider) => switch (provider) {
@@ -137,6 +138,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   bool _showFiles = false;
   FileItem? _desktopSelectedFile;
   bool _overthink = false;
+  bool _approvalRequired = false;
   bool _hasChanges = false;
   final List<String> _lastChangedPaths = [];
   final List<String> _lastDeletedPaths = [];
@@ -610,6 +612,29 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
     if ((text.isEmpty && attachments.isEmpty) || _isSending) {
       return;
+    }
+
+    if (_approvalRequired) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Aprobar cambios de Coder'),
+          content: const Text(
+            '¿Permites que Coder aplique los cambios solicitados en este proyecto?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Aprobar y ejecutar'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
     }
 
     final prompt = text.isEmpty
@@ -1944,6 +1969,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     final palette = ref.watch(appPaletteProvider);
     final previewState = ref.watch(coderPreviewProvider(widget.projectId));
     final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    final workHome = _messages.isEmpty && !_loadingMessages;
 
     return Scaffold(
       key: _scaffoldKey,
@@ -2071,6 +2097,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         backgroundColor: palette.background,
+        centerTitle: workHome,
         leading: desktop
             ? null
             : IconButton(
@@ -2078,7 +2105,34 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                 onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                 icon: const Icon(LucideIcons.menu),
               ),
-        title: Column(
+        title: workHome
+            ? Container(
+                height: 38,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: palette.surfaceAlt,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 104,
+                      child: TextButton(
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        child: Text('Chat', style: TextStyle(color: palette.textSecondary, fontSize: 12)),
+                      ),
+                    ),
+                    Container(
+                      width: 104,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22)),
+                      child: Text('Work', style: TextStyle(color: palette.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+              )
+            : Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -2093,7 +2147,15 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
             ),
           ],
         ),
-        actions: [
+        actions: workHome ? [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const PlansScreen()),
+            ),
+            icon: const Icon(LucideIcons.sparkles, size: 17),
+            label: const Text('Gratis'),
+          ),
+        ] : [
           IconButton(
             tooltip: AppLocale.t('undo_changes'),
             onPressed: _hasChanges ? _undoChanges : null,
@@ -2118,10 +2180,14 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            if (desktop) _buildDesktopToolbar(palette),
-            if (desktop) _buildDesktopPublishBar(palette),
+            if (desktop && (_messages.isNotEmpty || _loadingMessages))
+              _buildDesktopToolbar(palette),
+            if (desktop && (_messages.isNotEmpty || _loadingMessages))
+              _buildDesktopPublishBar(palette),
             Expanded(
-              child: Row(
+              child: _messages.isEmpty && !_loadingMessages
+                  ? _buildWorkHome(palette)
+                  : Row(
                 children: [
                   if (desktop)
                     SizedBox(
@@ -2170,7 +2236,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                   if (desktop)
                     Container(
                       height: 54,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
                       decoration: BoxDecoration(
                         color: palette.surface,
                         border: Border(
@@ -2181,8 +2249,10 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                         children: [
                           Expanded(
                             child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   'Conversación con Coder',
@@ -2213,7 +2283,10 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                               _messageController.clear();
                               _errorText = null;
                             }),
-                            icon: const Icon(LucideIcons.plus, size: 18),
+                                        icon: const Icon(
+                                          LucideIcons.plus,
+                                          size: 18,
+                                        ),
                           ),
                         ],
                       ),
@@ -2276,9 +2349,12 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                       ? Center(
                                           child: Text(
                                             _errorText ??
-                                                AppLocale.t('project_no_files'),
+                                                      AppLocale.t(
+                                                        'project_no_files',
+                                                      ),
                                             style: TextStyle(
-                                              color: palette.textSecondary,
+                                                    color:
+                                                        palette.textSecondary,
                                               fontSize: 12,
                                             ),
                                           ),
@@ -2294,20 +2370,25 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                               leading: Icon(
                                                 file.isDirectory
                                                     ? LucideIcons.folder
-                                                    : LucideIcons.fileCode2,
-                                                color: palette.textSecondary,
+                                                          : LucideIcons
+                                                                .fileCode2,
+                                                      color:
+                                                          palette.textSecondary,
                                                 size: 18,
                                               ),
                                               title: Text(
                                                 file.path,
                                                 maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  color: palette.textPrimary,
+                                                        color:
+                                                            palette.textPrimary,
                                                   fontSize: 12,
                                                 ),
                                               ),
-                                              onTap: () => _previewFile(file),
+                                                    onTap: () =>
+                                                        _previewFile(file),
                                             );
                                           },
                                         ),
@@ -2321,8 +2402,12 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                             padding: const EdgeInsets.all(14),
                             itemCount:
                                 _messages.length +
-                                ((_isSending || _loadingMessages) ? 1 : 0) +
-                                ((!_isSending && !_loadingMessages) ? 1 : 0),
+                                      ((_isSending || _loadingMessages)
+                                          ? 1
+                                          : 0) +
+                                      ((!_isSending && !_loadingMessages)
+                                          ? 1
+                                          : 0),
                             itemBuilder: (context, index) {
                               if (index == _messages.length) {
                                 if (_isSending || _loadingMessages) {
@@ -2350,7 +2435,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                         ),
                         if (_pendingAttachments.isNotEmpty)
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
                             child: Align(
                               alignment: Alignment.centerLeft,
                               child: Wrap(
@@ -2364,7 +2451,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                     label: Text(file.name),
                                     onDeleted: () {
                                       setState(
-                                        () => _pendingAttachments.remove(file),
+                                              () => _pendingAttachments.remove(
+                                                file,
+                                              ),
                                       );
                                     },
                                   );
@@ -2378,18 +2467,33 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                             child: Align(
                               alignment: Alignment.centerLeft,
                               child: Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 16),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                      ),
                                 child: Chip(
-                                  avatar: Icon(LucideIcons.brain, size: 16),
+                                        avatar: Icon(
+                                          LucideIcons.brain,
+                                          size: 16,
+                                        ),
                                   label: Text('Sobrepensar activado'),
                                 ),
                               ),
                             ),
                           ),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 7, 12, 12),
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  7,
+                                  12,
+                                  12,
+                                ),
                           child: Container(
-                            padding: const EdgeInsets.fromLTRB(5, 4, 5, 4),
+                                  padding: const EdgeInsets.fromLTRB(
+                                    5,
+                                    4,
+                                    5,
+                                    4,
+                                  ),
                             decoration: BoxDecoration(
                               color: palette.surface,
                               borderRadius: BorderRadius.circular(25),
@@ -2403,7 +2507,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                   height: 44,
                                   child: IconButton(
                                     tooltip: 'Más herramientas',
-                                    onPressed: _isSending ? null : _openAddMenu,
+                                          onPressed: _isSending
+                                              ? null
+                                              : _openAddMenu,
                                     padding: EdgeInsets.zero,
                                     icon: Icon(
                                       LucideIcons.plus,
@@ -2424,7 +2530,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                       onKeyEvent: (node, event) {
                                         if (event is KeyDownEvent &&
                                             event.logicalKey ==
-                                                LogicalKeyboardKey.enter &&
+                                                      LogicalKeyboardKey
+                                                          .enter &&
                                             !HardwareKeyboard
                                                 .instance
                                                 .isShiftPressed) {
@@ -2441,8 +2548,10 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                         maxLines: 5,
                                         textCapitalization:
                                             TextCapitalization.sentences,
-                                        keyboardType: TextInputType.multiline,
-                                        textInputAction: TextInputAction.send,
+                                              keyboardType:
+                                                  TextInputType.multiline,
+                                              textInputAction:
+                                                  TextInputAction.send,
                                         cursorColor: palette.accent,
                                         style: TextStyle(
                                           color: palette.textPrimary,
@@ -2450,7 +2559,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                           height: 1.35,
                                         ),
                                         decoration: InputDecoration(
-                                          hintText: AppLocale.t('coder_prompt'),
+                                                hintText: AppLocale.t(
+                                                  'coder_prompt',
+                                                ),
                                           hintStyle: TextStyle(
                                             color: palette.textSecondary
                                                 .withValues(alpha: 0.78),
@@ -2544,6 +2655,183 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkHome(AppPalette palette) {
+    final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight - 56),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '¿En qué trabajamos?',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: desktop ? 27 : 24,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 7),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: palette.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.035),
+                          blurRadius: 28,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _messageController,
+                          focusNode: _messageFocusNode,
+                          minLines: 2,
+                          maxLines: 6,
+                          textCapitalization: TextCapitalization.sentences,
+                          keyboardType: TextInputType.multiline,
+                          decoration: InputDecoration(
+                            hintText: 'Trabaja con Numination',
+                            hintStyle: TextStyle(color: palette.textSecondary),
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                            ),
+                          ),
+                          onSubmitted: (_) => _sendMessage(),
+                        ),
+                        Row(
+                          children: [
+                            TextButton.icon(
+                              onPressed: _isSending ? null : _openAddMenu,
+                              icon: const Icon(LucideIcons.plus, size: 17),
+                              label: const Text('Adjuntar'),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: () => setState(
+                                () => _approvalRequired = !_approvalRequired,
+                              ),
+                              icon: Icon(
+                                _approvalRequired
+                                    ? LucideIcons.checkSquare
+                                    : LucideIcons.square,
+                                size: 15,
+                              ),
+                              label: const Text('Solicitar aprobación'),
+                            ),
+                            IconButton(
+                              tooltip: _isListening
+                                  ? 'Detener dictado'
+                                  : 'Dictar mensaje',
+                              onPressed: _isSending ? null : _toggleListening,
+                              icon: Icon(
+                                _isListening
+                                    ? LucideIcons.micOff
+                                    : LucideIcons.mic,
+                              ),
+                            ),
+                            IconButton.filled(
+                              tooltip: _isSending ? 'Detener' : 'Enviar',
+                              onPressed: _isSending
+                                  ? _cancelGeneration
+                                  : _sendMessage,
+                              icon: Icon(
+                                _isSending
+                                    ? LucideIcons.square
+                                    : LucideIcons.arrowUp,
+                                size: 19,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        avatar: const Icon(LucideIcons.folder, size: 16),
+                        label: Text(
+                          widget.projectName,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ProjectsScreen(),
+                          ),
+                        ),
+                      ),
+                      ActionChip(
+                        avatar: const Icon(LucideIcons.library, size: 16),
+                        label: const Text('Archivos'),
+                        onPressed: () =>
+                            setState(() => _showFiles = !_showFiles),
+                      ),
+                      ActionChip(
+                        avatar: const Icon(LucideIcons.plug, size: 16),
+                        label: const Text('Complementos'),
+                        onPressed: _openAddMenu,
+                      ),
+                    ],
+                  ),
+                  if (_pendingAttachments.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 6,
+                        children: _pendingAttachments
+                            .map(
+                              (file) => InputChip(
+                                avatar: const Icon(
+                                  LucideIcons.fileText,
+                                  size: 16,
+                                ),
+                                label: Text(file.name),
+                                onDeleted: () => setState(
+                                  () => _pendingAttachments.remove(file),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+                  if (_errorText != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        _errorText!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

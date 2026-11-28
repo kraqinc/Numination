@@ -131,7 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   String? _mentionLoadError;
   DateTime? _mentionConnectorsLoadedAt;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  bool _desktopSidebarOpen = true;
+  bool _desktopSidebarOpen = false;
   final FocusNode _messageFocusNode = FocusNode();
   final stt.SpeechToText _speech = stt.SpeechToText();
 
@@ -383,25 +383,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     return [
       _PromptStarter(
-        label: english ? 'Write code' : 'Escribir código',
-        icon: LucideIcons.code2,
+        label: english ? 'Learn something' : 'Aprender algo',
+        icon: LucideIcons.graduationCap,
         prompt: english
-            ? 'Help me write and improve a clear, maintainable code solution.'
-            : 'Ayúdame a escribir y mejorar una solución de código clara y mantenible.',
+            ? 'Teach me something interesting and explain it simply.'
+            : 'Enséñame algo interesante y explícamelo de forma sencilla.',
       ),
       _PromptStarter(
-        label: english ? 'Explain a concept' : 'Explicar un concepto',
-        icon: LucideIcons.messageCircle,
+        label: english ? 'Create an image' : 'Crea una imagen',
+        icon: LucideIcons.image,
         prompt: english
-            ? 'Explain this concept step by step using a practical example.'
-            : 'Explícame este concepto paso a paso con un ejemplo práctico.',
+            ? 'Create an image of [describe your idea].'
+            : 'Crea una imagen de [describe tu idea].',
       ),
       _PromptStarter(
-        label: english ? 'Plan a project' : 'Planificar un proyecto',
-        icon: LucideIcons.lightbulb,
+        label: english ? 'Write or edit' : 'Escribe o edita',
+        icon: LucideIcons.pencil,
         prompt: english
-            ? 'Help me plan a project with clear steps and priorities.'
-            : 'Ayúdame a planificar un proyecto con pasos y prioridades claras.',
+            ? 'Help me write or edit this text.'
+            : 'Ayúdame a escribir o editar este texto.',
       ),
     ];
   }
@@ -412,7 +412,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     setState(() {
       _webSearchForNextMessage = false;
-      _imageGenerationForNextMessage = false;
+      _imageGenerationForNextMessage =
+          starter.label == 'Crea una imagen' ||
+          starter.label == 'Create an image';
 
       _messageController.value = TextEditingValue(
         text: prompt,
@@ -1831,6 +1833,86 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       }
     });
 
+    final Widget composerBar = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: _BottomInputBar(
+          controller: _messageController,
+          connectorSuggestions: _mentionConnectors,
+          showConnectorSuggestions: _showMentionSuggestions,
+          loadingConnectorSuggestions: _loadingMentionConnectors,
+          connectorQuery: _mentionQuery,
+          connectorLoadError: _mentionLoadError,
+          onConnectorSelected: _selectMentionConnector,
+          onManageConnectors: _openConnectorsFromMention,
+          focusNode: _messageFocusNode,
+          modeId: _modeId,
+          availableModes: availableModes,
+          isSending: _isSending,
+          isListening: _isListening,
+          isAttaching: _isAttaching,
+          overthink: _overthink,
+          pendingAttachments: _pendingAttachments,
+          hintText: _composerHint,
+          webSearchEnabled: _webSearchForNextMessage,
+          imageGenerationEnabled: _imageGenerationForNextMessage,
+          showPromptStarters: !_isLoadingHistory && _messages.isEmpty,
+          promptStarters: _promptStarters,
+          onRemoveAttachment: (file) {
+            setState(() {
+              _pendingAttachments.remove(file);
+            });
+          },
+          onToggleOverthink: () {
+            setState(() {
+              final enable = !_overthink;
+              _overthink = enable;
+
+              if (enable) {
+                _webSearchForNextMessage = false;
+                _imageGenerationForNextMessage = false;
+              }
+            });
+          },
+          toolsExpanded: _toolsExpanded,
+          onToggleTools: () {
+            setState(() {
+              _toolsExpanded = !_toolsExpanded;
+            });
+          },
+          onToggleWebSearch: () {
+            setState(() {
+              final enable = !_webSearchForNextMessage;
+              _webSearchForNextMessage = enable;
+
+              if (enable) {
+                _imageGenerationForNextMessage = false;
+                _overthink = false;
+              }
+            });
+          },
+          onToggleImageGeneration: () {
+            setState(() {
+              final enable = !_imageGenerationForNextMessage;
+              _imageGenerationForNextMessage = enable;
+
+              if (enable) {
+                _webSearchForNextMessage = false;
+                _overthink = false;
+              }
+            });
+          },
+          onPromptSelected: _selectPromptStarter,
+          onCancel: _cancelGeneration,
+          onModeChange: _toggleMode,
+          onSend: _sendMessage,
+          onMicTap: _toggleListening,
+          onAttachTap: _attachFile,
+          onOpenMentionPicker: _openMentionPicker,
+        ),
+      ),
+    );
+
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: palette.background,
@@ -1838,6 +1920,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       body: SafeArea(
         child: Row(
           children: [
+            if (desktop)
+              SizedBox(
+                width: 52,
+                child: Column(
+                  children: [
+                    IconButton(
+                      tooltip: 'Menú',
+                      onPressed: () => setState(
+                        () => _desktopSidebarOpen = !_desktopSidebarOpen,
+                      ),
+                      icon: const Icon(LucideIcons.menu),
+                    ),
+                    const SizedBox(height: 4),
+                    IconButton(
+                      tooltip: 'Chat nuevo',
+                      onPressed: _startNewChat,
+                      icon: const Icon(LucideIcons.house),
+                    ),
+                    IconButton(
+                      tooltip: 'Buscar chats',
+                      onPressed: _openSearch,
+                      icon: const Icon(LucideIcons.search),
+                    ),
+                    IconButton(
+                      tooltip: 'Work',
+                      onPressed: () => _toggleMode('coder'),
+                      icon: const Icon(LucideIcons.code2),
+                    ),
+                  ],
+                ),
+              ),
             if (desktop && _desktopSidebarOpen)
               SizedBox(width: 304, child: appDrawer),
             Expanded(
@@ -1855,6 +1968,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     },
                     onSearchTap: _openSearch,
                     onGhostTap: _openGhostChat,
+                    onWorkTap: () => _toggleMode('coder'),
+                    onPlusTap: _openPlans,
                   ),
                   Expanded(
                     child: GestureDetector(
@@ -1874,7 +1989,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                     ),
                                   )
                                 : _messages.isEmpty
-                                ? const _EmptyState()
+                                ? const SizedBox.shrink()
                                 : ListView.builder(
                                     controller: _scrollController,
                                     padding: const EdgeInsets.fromLTRB(
@@ -2021,6 +2136,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 ),
                               ),
                             ),
+                          if (!_hasNoCredits &&
+                              !_isLoadingHistory &&
+                              _messages.isEmpty)
+                            Positioned.fill(
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 760,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Listo cuando quieras.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: palette.textPrimary,
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w500,
+                                          letterSpacing: -0.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      composerBar,
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -2030,89 +2174,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       resetAt: _creditsResetAt,
                       onViewPlans: _openPlans,
                     )
-                  else
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1080),
-                        child: _BottomInputBar(
-                          controller: _messageController,
-                          connectorSuggestions: _mentionConnectors,
-                          showConnectorSuggestions: _showMentionSuggestions,
-                          loadingConnectorSuggestions:
-                              _loadingMentionConnectors,
-                          connectorQuery: _mentionQuery,
-                          connectorLoadError: _mentionLoadError,
-                          onConnectorSelected: _selectMentionConnector,
-                          onManageConnectors: _openConnectorsFromMention,
-                          focusNode: _messageFocusNode,
-                          modeId: _modeId,
-                          availableModes: availableModes,
-                          isSending: _isSending,
-                          isListening: _isListening,
-                          isAttaching: _isAttaching,
-                          overthink: _overthink,
-                          pendingAttachments: _pendingAttachments,
-                          hintText: _composerHint,
-                          webSearchEnabled: _webSearchForNextMessage,
-                          imageGenerationEnabled:
-                              _imageGenerationForNextMessage,
-                          showPromptStarters:
-                              !_isLoadingHistory && _messages.isEmpty,
-                          promptStarters: _promptStarters,
-                          onRemoveAttachment: (file) {
-                            setState(() {
-                              _pendingAttachments.remove(file);
-                            });
-                          },
-                          onToggleOverthink: () {
-                            setState(() {
-                              final enable = !_overthink;
-                              _overthink = enable;
-
-                              if (enable) {
-                                _webSearchForNextMessage = false;
-                                _imageGenerationForNextMessage = false;
-                              }
-                            });
-                          },
-                          toolsExpanded: _toolsExpanded,
-                          onToggleTools: () {
-                            setState(() {
-                              _toolsExpanded = !_toolsExpanded;
-                            });
-                          },
-                          onToggleWebSearch: () {
-                            setState(() {
-                              final enable = !_webSearchForNextMessage;
-                              _webSearchForNextMessage = enable;
-
-                              if (enable) {
-                                _imageGenerationForNextMessage = false;
-                                _overthink = false;
-                              }
-                            });
-                          },
-                          onToggleImageGeneration: () {
-                            setState(() {
-                              final enable = !_imageGenerationForNextMessage;
-                              _imageGenerationForNextMessage = enable;
-
-                              if (enable) {
-                                _webSearchForNextMessage = false;
-                                _overthink = false;
-                              }
-                            });
-                          },
-                          onPromptSelected: _selectPromptStarter,
-                          onCancel: _cancelGeneration,
-                          onModeChange: _toggleMode,
-                          onSend: _sendMessage,
-                          onMicTap: _toggleListening,
-                          onAttachTap: _attachFile,
-                          onOpenMentionPicker: _openMentionPicker,
-                        ),
-                      ),
-                    ),
+                  else if (_messages.isNotEmpty || _isLoadingHistory)
+                    composerBar,
                 ],
               ),
             ),
@@ -2128,21 +2191,27 @@ class _TopBar extends ConsumerWidget {
     required this.onMenuTap,
     required this.onSearchTap,
     required this.onGhostTap,
+    required this.onWorkTap,
+    required this.onPlusTap,
   });
 
   final VoidCallback onMenuTap;
 
   final VoidCallback onSearchTap;
   final VoidCallback onGhostTap;
+  final VoidCallback onWorkTap;
+  final VoidCallback onPlusTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = ref.watch(appPaletteProvider);
+    final desktop = MediaQuery.sizeOf(context).width >= 1100;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
         children: [
+          if (!desktop) ...[
           GestureDetector(
             onTap: onMenuTap,
             behavior: HitTestBehavior.opaque,
@@ -2189,7 +2258,63 @@ class _TopBar extends ConsumerWidget {
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          ] else ...[
+            const Spacer(),
+            Container(
+              height: 38,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: palette.surfaceAlt,
+                borderRadius: BorderRadius.circular(24),
+      ),
+              child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+                  Container(
+                    width: 112,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.06),
+                          blurRadius: 4,
+              ),
+                      ],
+            ),
+                    child: Text(
+                      'Chat',
+              style: TextStyle(
+                color: palette.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+              ),
+            ),
+                  ),
+                  SizedBox(
+                    width: 112,
+                    child: TextButton(
+                      onPressed: onWorkTap,
+                      child: Text(
+                        'Work',
+              style: TextStyle(
+                color: palette.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: onPlusTap,
+              icon: const Icon(LucideIcons.sparkles, size: 17),
+              label: const Text('Gratis'),
+            ),
+          ],
           GestureDetector(
             onTap: onGhostTap,
             behavior: HitTestBehavior.opaque,
@@ -2204,56 +2329,6 @@ class _TopBar extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _EmptyState extends ConsumerWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final palette = ref.watch(appPaletteProvider);
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Image.asset(
-                'assets/images/logo/logo_n.png',
-                width: 44,
-                height: 44,
-                fit: BoxFit.cover,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'Listo cuando quieras.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 25,
-                fontWeight: FontWeight.w500,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Escribe una pregunta o empieza con una idea.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: palette.textSecondary,
-                fontSize: 14,
-                height: 1.4,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -2861,26 +2936,6 @@ class _BottomInputBar extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showPromptStarters)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: promptStarters.length,
-                  separatorBuilder: (_, index) => const SizedBox(width: 7),
-                  itemBuilder: (context, index) {
-                    final starter = promptStarters[index];
-                    return ActionChip(
-                      avatar: Icon(starter.icon, size: 16),
-                      label: Text(starter.label),
-                      onPressed: () => onPromptSelected(starter),
-                    );
-                  },
-                ),
-              ),
-            ),
           if (showConnectorSuggestions)
             Padding(
               padding: const EdgeInsets.fromLTRB(5, 0, 5, 8),
@@ -3444,6 +3499,30 @@ class _BottomInputBar extends ConsumerWidget {
               ],
             ),
           ),
+          if (showPromptStarters)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final starter in promptStarters)
+                    TextButton.icon(
+                      onPressed: () => onPromptSelected(starter),
+                      icon: Icon(starter.icon, size: 16),
+                      label: Text(starter.label),
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.textSecondary,
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        minimumSize: const Size(0, 34),
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
