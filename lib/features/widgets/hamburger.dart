@@ -34,6 +34,7 @@ class AppDrawer extends ConsumerStatefulWidget {
     required this.onSelectChat,
     required this.onNewChat,
     required this.onChatDeleted,
+    this.desktopSidebar = false,
   });
 
   final String email;
@@ -45,6 +46,7 @@ class AppDrawer extends ConsumerStatefulWidget {
   final ValueChanged<ChatSession> onSelectChat;
   final VoidCallback onNewChat;
   final ValueChanged<ChatSession> onChatDeleted;
+  final bool desktopSidebar;
 
   @override
   ConsumerState<AppDrawer> createState() => _AppDrawerState();
@@ -119,7 +121,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         }.contains(defaultTargetPlatform);
 
     final navigator = Navigator.of(context);
-    navigator.pop();
+    if (!widget.desktopSidebar) navigator.pop();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !navigator.mounted) return;
@@ -593,7 +595,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
                   onTap: () {
-                    Navigator.of(context).pop();
+                    if (!widget.desktopSidebar) Navigator.of(context).pop();
                     widget.onNewChat();
                   },
                   child: Padding(
@@ -643,7 +645,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 label: context.l10n.projects,
                 color: palette.textPrimary,
                 onTap: () {
-                  Navigator.of(context).pop();
+                  if (!widget.desktopSidebar) Navigator.of(context).pop();
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) =>
@@ -780,7 +782,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
                               onTap: () {
-                                Navigator.of(context).pop();
+                                if (!widget.desktopSidebar) {
+                                  Navigator.of(context).pop();
+                                }
                                 widget.onSelectChat(chat);
                               },
                               onLongPress: () => _showChatActions(chat),

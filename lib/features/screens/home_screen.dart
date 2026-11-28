@@ -131,6 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   String? _mentionLoadError;
   DateTime? _mentionConnectorsLoadedAt;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _desktopSidebarOpen = true;
   final FocusNode _messageFocusNode = FocusNode();
   final stt.SpeechToText _speech = stt.SpeechToText();
 
@@ -1806,6 +1807,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     final availableModes =
         ref.watch(aiModesControllerProvider).value ?? const <AiModeConfig>[];
+    final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    final appDrawer = AppDrawer(
+      email: email,
+      avatarUrl: _profile?.avatarUrl,
+      chatRevision: _chatRevision,
+      modeId: _modeId,
+      availableModes: availableModes,
+      onSelectMode: _toggleMode,
+      onSelectChat: _openChat,
+      onNewChat: _startNewChat,
+      onChatDeleted: _onChatDeleted,
+      desktopSidebar: desktop,
+    );
 
     ref.listen(aiModesControllerProvider, (previous, next) {
       final list = next.value;
@@ -1820,265 +1834,288 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: palette.background,
-      drawer: AppDrawer(
-        email: email,
-        avatarUrl: _profile?.avatarUrl,
-        chatRevision: _chatRevision,
-        modeId: _modeId,
-        availableModes: availableModes,
-        onSelectMode: _toggleMode,
-        onSelectChat: _openChat,
-        onNewChat: _startNewChat,
-        onChatDeleted: _onChatDeleted,
-      ),
+      drawer: desktop ? null : appDrawer,
       body: SafeArea(
-        child: Column(
+        child: Row(
           children: [
-            _TopBar(
-              onMenuTap: () {
-                _scaffoldKey.currentState?.openDrawer();
-              },
-              onSearchTap: _openSearch,
-              onGhostTap: _openGhostChat,
-            ),
+            if (desktop && _desktopSidebarOpen)
+              SizedBox(width: 304, child: appDrawer),
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: _onNewChatSwipeStart,
-                onHorizontalDragUpdate: _onNewChatSwipeUpdate,
-                onHorizontalDragEnd: _onNewChatSwipeEnd,
-                onHorizontalDragCancel: _onNewChatSwipeCancel,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: _isLoadingHistory
-                          ? const Center(
-                              child: NumiSkeleton(
-                                kind: NumiSkeletonKind.homeHistory,
-                                dense: true,
-                              ),
-                            )
-                          : _messages.isEmpty
-                          ? const _EmptyState()
-                          : ListView.builder(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.fromLTRB(0, 8, 0, 18),
-                              itemCount:
-                                  _messages.length + (_isSending ? 1 : 0),
-                              itemBuilder: (context, index) {
-                                if (_isSending && index == _messages.length) {
-                                  return _ThinkingMessage(
-                                    activities: _currentActivities,
-                                    expanded: _activityExpanded,
-                                    isSearching:
-                                        _isSearchingWebForCurrentRequest,
-                                    onToggle: () => setState(
-                                      () => _activityExpanded =
-                                          !_activityExpanded,
+              child: Column(
+                children: [
+                  _TopBar(
+                    onMenuTap: () {
+                      if (desktop) {
+                        setState(
+                          () => _desktopSidebarOpen = !_desktopSidebarOpen,
+                        );
+                      } else {
+                        _scaffoldKey.currentState?.openDrawer();
+                      }
+                    },
+                    onSearchTap: _openSearch,
+                    onGhostTap: _openGhostChat,
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragStart: _onNewChatSwipeStart,
+                      onHorizontalDragUpdate: _onNewChatSwipeUpdate,
+                      onHorizontalDragEnd: _onNewChatSwipeEnd,
+                      onHorizontalDragCancel: _onNewChatSwipeCancel,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: _isLoadingHistory
+                                ? const Center(
+                                    child: NumiSkeleton(
+                                      kind: NumiSkeletonKind.homeHistory,
+                                      dense: true,
                                     ),
-                                  );
-                                }
+                                  )
+                                : _messages.isEmpty
+                                ? const _EmptyState()
+                                : ListView.builder(
+                                    controller: _scrollController,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      0,
+                                      8,
+                                      0,
+                                      18,
+                                    ),
+                                    itemCount:
+                                        _messages.length + (_isSending ? 1 : 0),
+                                    itemBuilder: (context, index) {
+                                      if (_isSending &&
+                                          index == _messages.length) {
+                                        return _ThinkingMessage(
+                                          activities: _currentActivities,
+                                          expanded: _activityExpanded,
+                                          isSearching:
+                                              _isSearchingWebForCurrentRequest,
+                                          onToggle: () => setState(
+                                            () => _activityExpanded =
+                                                !_activityExpanded,
+                                          ),
+                                        );
+                                      }
 
-                                final message = _messages[index];
-                                return _MessageBubble(
-                                  message: message,
-                                  showActivityDisclosure: !_isSending,
-                                  animateCharacters:
-                                      !message.fromUser &&
-                                      (message.id == null ||
-                                          message.id ==
-                                              _animatedAssistantMessageId),
-                                  onCopy: _copyMessage,
-                                  onEdit: _editMessage,
-                                  onFeedback: _sendFeedback,
-                                  onOpenImage: _openGeneratedImage,
-                                );
-                              },
-                            ),
-                    ),
-                    if (_newChatSwipeProgress > 0.02)
-                      Positioned(
-                        top: 10,
-                        left: 12,
-                        right: 12,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 320),
-                              child: Container(
-                                padding: const EdgeInsets.fromLTRB(
-                                  14,
-                                  10,
-                                  14,
-                                  9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: palette.surface,
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: palette.border),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.16,
+                                      final message = _messages[index];
+                                      return _MessageBubble(
+                                        message: message,
+                                        showActivityDisclosure: !_isSending,
+                                        animateCharacters:
+                                            !message.fromUser &&
+                                            (message.id == null ||
+                                                message.id ==
+                                                    _animatedAssistantMessageId),
+                                        onCopy: _copyMessage,
+                                        onEdit: _editMessage,
+                                        onFeedback: _sendFeedback,
+                                        onOpenImage: _openGeneratedImage,
+                                      );
+                                    },
+                                  ),
+                          ),
+                          if (_newChatSwipeProgress > 0.02)
+                            Positioned(
+                              top: 10,
+                              left: 12,
+                              right: 12,
+                              child: IgnorePointer(
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 320,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        14,
+                                        10,
+                                        14,
+                                        9,
                                       ),
-                                      blurRadius: 18,
-                                      offset: const Offset(0, 6),
-                                    ),
-                                  ],
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          LucideIcons.messageSquare,
-                                          size: 15,
-                                          color: palette.accent,
+                                      decoration: BoxDecoration(
+                                        color: palette.surface,
+                                        borderRadius: BorderRadius.circular(16),
+                                        border: Border.all(
+                                          color: palette.border,
                                         ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          'Chat',
-                                          style: TextStyle(
-                                            color: palette.textSecondary,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                          ),
-                                          child: Container(
-                                            width: 1,
-                                            height: 15,
-                                            color: palette.border,
-                                          ),
-                                        ),
-                                        Text(
-                                          'Crear nuevo chat',
-                                          style: TextStyle(
-                                            color: palette.textPrimary,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Icon(
-                                          LucideIcons.arrowRight,
-                                          size: 15,
-                                          color: palette.accent,
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(4),
-                                      child: LinearProgressIndicator(
-                                        value: _newChatSwipeProgress,
-                                        minHeight: 3,
-                                        backgroundColor: palette.border,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              palette.accent,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.16,
                                             ),
+                                            blurRadius: 18,
+                                            offset: const Offset(0, 6),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.messageSquare,
+                                                size: 15,
+                                                color: palette.accent,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                'Chat',
+                                                style: TextStyle(
+                                                  color: palette.textSecondary,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                    ),
+                                                child: Container(
+                                                  width: 1,
+                                                  height: 15,
+                                                  color: palette.border,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Crear nuevo chat',
+                                                style: TextStyle(
+                                                  color: palette.textPrimary,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Icon(
+                                                LucideIcons.arrowRight,
+                                                size: 15,
+                                                color: palette.accent,
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 8),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                            child: LinearProgressIndicator(
+                                              value: _newChatSwipeProgress,
+                                              minHeight: 3,
+                                              backgroundColor: palette.border,
+                                              valueColor:
+                                                  AlwaysStoppedAnimation<Color>(
+                                                    palette.accent,
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_hasNoCredits)
+                    NoCreditsWidged(
+                      resetAt: _creditsResetAt,
+                      onViewPlans: _openPlans,
+                    )
+                  else
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1080),
+                        child: _BottomInputBar(
+                          controller: _messageController,
+                          connectorSuggestions: _mentionConnectors,
+                          showConnectorSuggestions: _showMentionSuggestions,
+                          loadingConnectorSuggestions:
+                              _loadingMentionConnectors,
+                          connectorQuery: _mentionQuery,
+                          connectorLoadError: _mentionLoadError,
+                          onConnectorSelected: _selectMentionConnector,
+                          onManageConnectors: _openConnectorsFromMention,
+                          focusNode: _messageFocusNode,
+                          modeId: _modeId,
+                          availableModes: availableModes,
+                          isSending: _isSending,
+                          isListening: _isListening,
+                          isAttaching: _isAttaching,
+                          overthink: _overthink,
+                          pendingAttachments: _pendingAttachments,
+                          hintText: _composerHint,
+                          webSearchEnabled: _webSearchForNextMessage,
+                          imageGenerationEnabled:
+                              _imageGenerationForNextMessage,
+                          showPromptStarters:
+                              !_isLoadingHistory && _messages.isEmpty,
+                          promptStarters: _promptStarters,
+                          onRemoveAttachment: (file) {
+                            setState(() {
+                              _pendingAttachments.remove(file);
+                            });
+                          },
+                          onToggleOverthink: () {
+                            setState(() {
+                              final enable = !_overthink;
+                              _overthink = enable;
+
+                              if (enable) {
+                                _webSearchForNextMessage = false;
+                                _imageGenerationForNextMessage = false;
+                              }
+                            });
+                          },
+                          toolsExpanded: _toolsExpanded,
+                          onToggleTools: () {
+                            setState(() {
+                              _toolsExpanded = !_toolsExpanded;
+                            });
+                          },
+                          onToggleWebSearch: () {
+                            setState(() {
+                              final enable = !_webSearchForNextMessage;
+                              _webSearchForNextMessage = enable;
+
+                              if (enable) {
+                                _imageGenerationForNextMessage = false;
+                                _overthink = false;
+                              }
+                            });
+                          },
+                          onToggleImageGeneration: () {
+                            setState(() {
+                              final enable = !_imageGenerationForNextMessage;
+                              _imageGenerationForNextMessage = enable;
+
+                              if (enable) {
+                                _webSearchForNextMessage = false;
+                                _overthink = false;
+                              }
+                            });
+                          },
+                          onPromptSelected: _selectPromptStarter,
+                          onCancel: _cancelGeneration,
+                          onModeChange: _toggleMode,
+                          onSend: _sendMessage,
+                          onMicTap: _toggleListening,
+                          onAttachTap: _attachFile,
+                          onOpenMentionPicker: _openMentionPicker,
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
-            if (_hasNoCredits)
-              NoCreditsWidged(resetAt: _creditsResetAt, onViewPlans: _openPlans)
-            else
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1080),
-                  child: _BottomInputBar(
-                    controller: _messageController,
-                    connectorSuggestions: _mentionConnectors,
-                    showConnectorSuggestions: _showMentionSuggestions,
-                    loadingConnectorSuggestions: _loadingMentionConnectors,
-                    connectorQuery: _mentionQuery,
-                    connectorLoadError: _mentionLoadError,
-                    onConnectorSelected: _selectMentionConnector,
-                    onManageConnectors: _openConnectorsFromMention,
-                    focusNode: _messageFocusNode,
-                    modeId: _modeId,
-                    availableModes: availableModes,
-                    isSending: _isSending,
-                    isListening: _isListening,
-                    isAttaching: _isAttaching,
-                    overthink: _overthink,
-                    pendingAttachments: _pendingAttachments,
-                    hintText: _composerHint,
-                    webSearchEnabled: _webSearchForNextMessage,
-                    imageGenerationEnabled: _imageGenerationForNextMessage,
-                    showPromptStarters: !_isLoadingHistory && _messages.isEmpty,
-                    promptStarters: _promptStarters,
-                    onRemoveAttachment: (file) {
-                      setState(() {
-                        _pendingAttachments.remove(file);
-                      });
-                    },
-                    onToggleOverthink: () {
-                      setState(() {
-                        final enable = !_overthink;
-                        _overthink = enable;
-
-                        if (enable) {
-                          _webSearchForNextMessage = false;
-                          _imageGenerationForNextMessage = false;
-                        }
-                      });
-                    },
-                    toolsExpanded: _toolsExpanded,
-                    onToggleTools: () {
-                      setState(() {
-                        _toolsExpanded = !_toolsExpanded;
-                      });
-                    },
-                    onToggleWebSearch: () {
-                      setState(() {
-                        final enable = !_webSearchForNextMessage;
-                        _webSearchForNextMessage = enable;
-
-                        if (enable) {
-                          _imageGenerationForNextMessage = false;
-                          _overthink = false;
-                        }
-                      });
-                    },
-                    onToggleImageGeneration: () {
-                      setState(() {
-                        final enable = !_imageGenerationForNextMessage;
-                        _imageGenerationForNextMessage = enable;
-
-                        if (enable) {
-                          _webSearchForNextMessage = false;
-                          _overthink = false;
-                        }
-                      });
-                    },
-                    onPromptSelected: _selectPromptStarter,
-                    onCancel: _cancelGeneration,
-                    onModeChange: _toggleMode,
-                    onSend: _sendMessage,
-                    onMicTap: _toggleListening,
-                    onAttachTap: _attachFile,
-                    onOpenMentionPicker: _openMentionPicker,
-                  ),
-                ),
-              ),
           ],
         ),
       ),
