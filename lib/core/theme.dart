@@ -26,7 +26,7 @@ enum AppThemeMode { dark, gray, light, midnight }
 
 extension AppThemeModeLabel on AppThemeMode {
   String get label => switch (this) {
-    AppThemeMode.dark => 'Oscuro',
+    AppThemeMode.dark => 'Negro',
     AppThemeMode.gray => 'Gris',
     AppThemeMode.light => 'Blanco',
     AppThemeMode.midnight => 'Medianoche',
@@ -92,12 +92,12 @@ class AppPalette {
       case AppThemeMode.midnight:
         return const AppPalette(
           mode: AppThemeMode.midnight,
-          background: Color(0xFF05070D),
-          surface: Color(0xFF0B0F1A),
-          surfaceAlt: Color(0xFF12182A),
+          background: Color(0xFF000000),
+          surface: Color(0xFF080808),
+          surfaceAlt: Color(0xFF111111),
           textPrimary: Colors.white,
-          textSecondary: Color(0xFF8892A8),
-          border: Color(0xFF20263A),
+          textSecondary: Color(0xFF9A9A9A),
+          border: Color(0xFF282828),
           accent: Color(0xFF7C5CFC),
           isDark: true,
         );
@@ -116,14 +116,14 @@ class AppPalette {
       case AppThemeMode.gray:
         return const AppPalette(
           mode: AppThemeMode.gray,
-          background: Color(0xFFECECEC),
-          surface: Colors.white,
-          surfaceAlt: Color(0xFFF0F0F0),
-          textPrimary: Colors.black,
-          textSecondary: Color(0xFF8A8A8A),
-          border: Color(0xFFD8D8D8),
-          accent: Color(0xFF1E88C7),
-          isDark: false,
+          background: Color(0xFF272727),
+          surface: Color(0xFF303030),
+          surfaceAlt: Color(0xFF3A3A3A),
+          textPrimary: Colors.white,
+          textSecondary: Color(0xFFB0B0B0),
+          border: Color(0xFF484848),
+          accent: Color(0xFF7DD3FC),
+          isDark: true,
         );
     }
   }

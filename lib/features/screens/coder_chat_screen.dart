@@ -1661,6 +1661,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     for (final file in rootFiles) {
       widgets.add(
         ListTile(
+          selected: _desktopSelectedFile?.id == file.id,
           leading: const Icon(LucideIcons.fileCode2, size: 20),
           title: Text(file.path),
           onTap: () {
@@ -1799,6 +1800,12 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
+          _desktopToolButton(
+            palette,
+            'Volver a tus chats',
+            LucideIcons.arrowLeft,
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
           SizedBox(
             width: 210,
             child: Column(
@@ -2010,695 +2017,770 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     final previewState = ref.watch(coderPreviewProvider(widget.projectId));
     final desktop = MediaQuery.sizeOf(context).width >= 1100;
     final workHome = _messages.isEmpty && !_loadingMessages;
+    final mobileWorkHome = workHome && !desktop;
 
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: palette.background,
-      drawer: desktop
-          ? null
-          : Drawer(
-              backgroundColor: palette.surface,
-              child: SafeArea(
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                      child: Container(
-                        padding: const EdgeInsets.all(13),
-                        decoration: BoxDecoration(
-                          color: palette.surfaceAlt,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: palette.border),
+    return Theme(
+      data: buildTheme(palette),
+      child: Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: palette.background,
+        drawer: desktop
+            ? null
+            : Drawer(
+                backgroundColor: palette.surface,
+                child: SafeArea(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                        child: Container(
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: palette.surfaceAlt,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: palette.accent.withValues(alpha: 0.13),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(
+                                  LucideIcons.code2,
+                                  color: palette.accent,
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'PROJECT EXPLORER',
+                                      style: TextStyle(
+                                        color: palette.textSecondary,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 1.0,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      widget.projectName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: palette.textPrimary,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 5,
                         ),
                         child: Row(
                           children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: palette.accent.withValues(alpha: 0.13),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                LucideIcons.code2,
-                                color: palette.accent,
+                            Expanded(
+                              child: Text(
+                                'ARCHIVOS',
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.0,
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'PROJECT EXPLORER',
-                                    style: TextStyle(
-                                      color: palette.textSecondary,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.0,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    widget.projectName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: palette.textPrimary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                            Text(
+                              '${_files.length}',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 11,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 5,
+                      Expanded(
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                          children: _buildFileTree(),
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'ARCHIVOS',
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
+                      Divider(color: palette.border, height: 1),
+                      ListTile(
+                        leading: Icon(
+                          LucideIcons.arrowLeft,
+                          color: palette.textSecondary,
+                          size: 19,
+                        ),
+                        title: Text(
+                          AppLocale.t('back_to_chats'),
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
                           ),
-                          Text(
-                            '${_files.length}',
+                        ),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.of(context).maybePop();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          backgroundColor: palette.background,
+          centerTitle: mobileWorkHome,
+          leading: desktop
+              ? null
+              : IconButton(
+                  tooltip: AppLocale.t('menu'),
+                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                  icon: const Icon(LucideIcons.menu),
+                ),
+          title: mobileWorkHome
+              ? Container(
+                  height: 38,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: palette.surfaceAlt,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 104,
+                        child: TextButton(
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          child: Text(
+                            'Chat',
                             style: TextStyle(
                               color: palette.textSecondary,
-                              fontSize: 11,
+                              fontSize: 12,
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-                        children: _buildFileTree(),
-                      ),
-                    ),
-                    Divider(color: palette.border, height: 1),
-                    ListTile(
-                      leading: Icon(
-                        LucideIcons.arrowLeft,
-                        color: palette.textSecondary,
-                        size: 19,
-                      ),
-                      title: Text(
-                        AppLocale.t('back_to_chats'),
-                        style: TextStyle(
-                          color: palette.textPrimary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.of(context).maybePop();
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: palette.background,
-        centerTitle: workHome,
-        leading: desktop
-            ? null
-            : IconButton(
-                tooltip: AppLocale.t('menu'),
-                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                icon: const Icon(LucideIcons.menu),
-              ),
-        title: workHome
-            ? Container(
-                height: 38,
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: palette.surfaceAlt,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                      Container(
+                        width: 104,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: Text(
+                          'Coder',
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(
-                      width: 104,
-                      child: TextButton(
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        child: Text('Chat', style: TextStyle(color: palette.textSecondary, fontSize: 12)),
-                      ),
+                    Text(
+                      widget.projectName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16),
                     ),
-                    Container(
-                      width: 104,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: palette.surface, borderRadius: BorderRadius.circular(22)),
-                      child: Text('Work', style: TextStyle(color: palette.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
+                    Text(
+                      '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
+                      style: const TextStyle(fontSize: 11),
                     ),
                   ],
                 ),
-              )
-            : Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.projectName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16),
-            ),
-            Text(
-              '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
-              style: const TextStyle(fontSize: 11),
-            ),
-          ],
+          actions: mobileWorkHome
+              ? [
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PlansScreen(),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.sparkles, size: 17),
+                    label: const Text('Gratis'),
+                  ),
+                ]
+              : [
+                  IconButton(
+                    tooltip: AppLocale.t('undo_changes'),
+                    onPressed: _hasChanges ? _undoChanges : null,
+                    icon: const Icon(LucideIcons.undo2),
+                  ),
+                  IconButton(
+                    tooltip: _showFiles
+                        ? AppLocale.t('hide_files')
+                        : AppLocale.t('show_files'),
+                    onPressed: () => setState(() => _showFiles = !_showFiles),
+                    icon: Icon(
+                      _showFiles ? LucideIcons.folderOpen : LucideIcons.folder,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: AppLocale.t('download_project_zip'),
+                    onPressed: _downloadProject,
+                    icon: const Icon(LucideIcons.download),
+                  ),
+                ],
         ),
-        actions: workHome ? [
-          TextButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const PlansScreen()),
-            ),
-            icon: const Icon(LucideIcons.sparkles, size: 17),
-            label: const Text('Gratis'),
-          ),
-        ] : [
-          IconButton(
-            tooltip: AppLocale.t('undo_changes'),
-            onPressed: _hasChanges ? _undoChanges : null,
-            icon: const Icon(LucideIcons.undo2),
-          ),
-          IconButton(
-            tooltip: _showFiles
-                ? AppLocale.t('hide_files')
-                : AppLocale.t('show_files'),
-            onPressed: () => setState(() => _showFiles = !_showFiles),
-            icon: Icon(
-              _showFiles ? LucideIcons.folderOpen : LucideIcons.folder,
-            ),
-          ),
-          IconButton(
-            tooltip: AppLocale.t('download_project_zip'),
-            onPressed: _downloadProject,
-            icon: const Icon(LucideIcons.download),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (desktop && (_messages.isNotEmpty || _loadingMessages))
-              _buildDesktopToolbar(palette),
-            if (desktop && (_messages.isNotEmpty || _loadingMessages))
-              _buildDesktopPublishBar(palette),
-            Expanded(
-              child: _messages.isEmpty && !_loadingMessages
-                  ? _buildWorkHome(palette)
-                  : Row(
-                children: [
-                  if (desktop)
-                    SizedBox(
-                      width: 270,
-                      child: _buildDesktopFilesPane(palette),
-                    ),
-                  if (desktop)
-                    Expanded(
-                      flex: 11,
-                      child: _desktopSelectedFile == null
-                          ? Container(
-                              color: palette.background,
-                              alignment: Alignment.center,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    LucideIcons.fileCode2,
-                                    size: 30,
-                                    color: palette.textSecondary,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    'Selecciona un archivo para editarlo',
-                                    style: TextStyle(
-                                      color: palette.textSecondary,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : CoderEditorScreen(
-                              key: ValueKey(_desktopSelectedFile!.id),
-                              projectId: widget.projectId,
-                              projectName: widget.projectName,
-                              file: _desktopSelectedFile!,
-                              embedded: true,
-                              onFileChanged: _updateDesktopFile,
-                            ),
-                    ),
-                  Expanded(
-                    flex: 10,
-                    child: Column(
-                      children: [
-                  if (desktop)
-                    Container(
-                      height: 54,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                  ),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        border: Border(
-                          bottom: BorderSide(color: palette.border),
-                        ),
-                      ),
-                      child: Row(
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (desktop) _buildDesktopToolbar(palette),
+              if (desktop) _buildDesktopPublishBar(palette),
+              Expanded(
+                child: mobileWorkHome
+                    ? _buildWorkHome(palette)
+                    : Row(
                         children: [
+                          if (desktop)
+                            SizedBox(
+                              width: 270,
+                              child: _buildDesktopFilesPane(palette),
+                            ),
+                          if (desktop)
+                            Expanded(
+                              flex: 11,
+                              child: _desktopSelectedFile == null
+                                  ? Container(
+                                      color: palette.background,
+                                      alignment: Alignment.center,
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            LucideIcons.fileCode2,
+                                            size: 30,
+                                            color: palette.textSecondary,
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Text(
+                                            'Selecciona un archivo para editarlo',
+                                            style: TextStyle(
+                                              color: palette.textSecondary,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : CoderEditorScreen(
+                                      key: ValueKey(_desktopSelectedFile!.id),
+                                      projectId: widget.projectId,
+                                      projectName: widget.projectName,
+                                      file: _desktopSelectedFile!,
+                                      embedded: true,
+                                      onFileChanged: _updateDesktopFile,
+                                    ),
+                            ),
                           Expanded(
-                            child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Conversación con Coder',
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Coder puede analizar y aplicar cambios en los archivos del proyecto.',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: palette.textSecondary,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Nuevo chat de Coder',
-                            onPressed: () => setState(() {
-                              _chatId = null;
-                              _messages.clear();
-                              _messageController.clear();
-                              _errorText = null;
-                            }),
-                                        icon: const Icon(
-                                          LucideIcons.plus,
-                                          size: 18,
-                                        ),
-                          ),
-                        ],
-                      ),
-                    ),
-                        if (_showFiles && !desktop)
-                          Container(
-                            height: 196,
-                            decoration: BoxDecoration(
-                              color: palette.surface,
-                              border: Border(
-                                bottom: BorderSide(color: palette.border),
-                              ),
-                            ),
+                            flex: 10,
                             child: Column(
                               children: [
-                                SizedBox(
-                                  height: 38,
-                                  child: Padding(
+                                if (desktop)
+                                  Container(
+                                    height: 54,
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
+                                      horizontal: 16,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.surface,
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: palette.border,
+                                        ),
+                                      ),
                                     ),
                                     child: Row(
                                       children: [
-                                        Icon(
-                                          LucideIcons.folderOpen,
-                                          size: 15,
-                                          color: palette.accent,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          AppLocale.t('project_files'),
-                                          style: TextStyle(
-                                            color: palette.textSecondary,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.8,
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Agente Numination',
+                                                style: TextStyle(
+                                                  color: palette.textPrimary,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                'El agente trabaja sobre tu proyecto seleccionado.',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: palette.textSecondary,
+                                                  fontSize: 10,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const Spacer(),
-                                        Text(
-                                          '${_files.length}',
-                                          style: TextStyle(
-                                            color: palette.textSecondary,
-                                            fontSize: 11,
+                                        IconButton(
+                                          tooltip: 'Nuevo chat de Coder',
+                                          onPressed: () => setState(() {
+                                            _chatId = null;
+                                            _messages.clear();
+                                            _messageController.clear();
+                                            _errorText = null;
+                                          }),
+                                          icon: const Icon(
+                                            LucideIcons.plus,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (_showFiles && !desktop)
+                                  Container(
+                                    height: 196,
+                                    decoration: BoxDecoration(
+                                      color: palette.surface,
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: palette.border,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        SizedBox(
+                                          height: 38,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  LucideIcons.folderOpen,
+                                                  size: 15,
+                                                  color: palette.accent,
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  AppLocale.t('project_files'),
+                                                  style: TextStyle(
+                                                    color:
+                                                        palette.textSecondary,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w800,
+                                                    letterSpacing: 0.8,
+                                                  ),
+                                                ),
+                                                const Spacer(),
+                                                Text(
+                                                  '${_files.length}',
+                                                  style: TextStyle(
+                                                    color:
+                                                        palette.textSecondary,
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: _loadingFiles
+                                              ? const Center(
+                                                  child: NumiSkeleton(
+                                                    kind:
+                                                        NumiSkeletonKind.files,
+                                                    dense: true,
+                                                  ),
+                                                )
+                                              : _files.isEmpty
+                                              ? Center(
+                                                  child: Text(
+                                                    _errorText ??
+                                                        AppLocale.t(
+                                                          'project_no_files',
+                                                        ),
+                                                    style: TextStyle(
+                                                      color:
+                                                          palette.textSecondary,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                )
+                                              : ListView.builder(
+                                                  itemCount: _files.length,
+                                                  itemBuilder: (context, index) {
+                                                    final file = _files[index];
+                                                    return ListTile(
+                                                      dense: true,
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      leading: Icon(
+                                                        file.isDirectory
+                                                            ? LucideIcons.folder
+                                                            : LucideIcons
+                                                                  .fileCode2,
+                                                        color: palette
+                                                            .textSecondary,
+                                                        size: 18,
+                                                      ),
+                                                      title: Text(
+                                                        file.path,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color: palette
+                                                              .textPrimary,
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                      onTap: () =>
+                                                          _previewFile(file),
+                                                    );
+                                                  },
+                                                ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: desktop && workHome
+                                      ? _buildAgentWelcome(palette)
+                                      : ListView.builder(
+                                          controller: _scrollController,
+                                          padding: const EdgeInsets.all(14),
+                                          itemCount:
+                                              _messages.length +
+                                              ((_isSending || _loadingMessages)
+                                                  ? 1
+                                                  : (!desktop ? 1 : 0)),
+                                          itemBuilder: (context, index) {
+                                            if (index == _messages.length) {
+                                              if (_isSending ||
+                                                  _loadingMessages) {
+                                                return const _CoderThinking();
+                                              }
+
+                                              return desktop
+                                                  ? const SizedBox.shrink()
+                                                  : CoderPreviewCard(
+                                                      ready: previewState.ready,
+                                                      openingPreview:
+                                                          _openingPreview,
+                                                      message:
+                                                          previewState.message,
+                                                      onOpen: _openPreview,
+                                                    );
+                                            }
+
+                                            final message = _messages[index];
+
+                                            return _CoderMessageBubble(
+                                              message: message,
+                                              palette: palette,
+                                              onCopy: _copyMessage,
+                                              onEdit: _editMessage,
+                                              onFeedback: _feedback,
+                                            );
+                                          },
+                                        ),
+                                ),
+                                if (_pendingAttachments.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Wrap(
+                                        spacing: 6,
+                                        children: _pendingAttachments.map((
+                                          file,
+                                        ) {
+                                          return InputChip(
+                                            avatar: const Icon(
+                                              LucideIcons.fileText,
+                                              size: 16,
+                                            ),
+                                            label: Text(file.name),
+                                            onDeleted: () {
+                                              setState(
+                                                () => _pendingAttachments
+                                                    .remove(file),
+                                              );
+                                            },
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ),
+                                if (_overthink)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 6),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                        ),
+                                        child: Chip(
+                                          avatar: Icon(
+                                            LucideIcons.brain,
+                                            size: 16,
+                                          ),
+                                          label: Text('Sobrepensar activado'),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    7,
+                                    12,
+                                    12,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      5,
+                                      4,
+                                      5,
+                                      4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: palette.surface,
+                                      borderRadius: BorderRadius.circular(25),
+                                      border: Border.all(color: palette.border),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        SizedBox(
+                                          width: 42,
+                                          height: 44,
+                                          child: IconButton(
+                                            tooltip: 'Más herramientas',
+                                            onPressed: _isSending
+                                                ? null
+                                                : _openAddMenu,
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(
+                                              LucideIcons.plus,
+                                              color: palette.textSecondary,
+                                              size: 21,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              3,
+                                              10,
+                                              3,
+                                              10,
+                                            ),
+                                            child: Focus(
+                                              onKeyEvent: (node, event) {
+                                                if (event is KeyDownEvent &&
+                                                    event.logicalKey ==
+                                                        LogicalKeyboardKey
+                                                            .enter &&
+                                                    !HardwareKeyboard
+                                                        .instance
+                                                        .isShiftPressed) {
+                                                  if (!_isSending) {
+                                                    _sendMessage();
+                                                  }
+                                                  return KeyEventResult.handled;
+                                                }
+                                                return KeyEventResult.ignored;
+                                              },
+                                              child: TextField(
+                                                controller: _messageController,
+                                                focusNode: _messageFocusNode,
+                                                enabled: !_isSending,
+                                                minLines: 1,
+                                                maxLines: 5,
+                                                textCapitalization:
+                                                    TextCapitalization
+                                                        .sentences,
+                                                keyboardType:
+                                                    TextInputType.multiline,
+                                                textInputAction:
+                                                    TextInputAction.send,
+                                                cursorColor: palette.accent,
+                                                style: TextStyle(
+                                                  color: palette.textPrimary,
+                                                  fontSize: 14,
+                                                  height: 1.35,
+                                                ),
+                                                decoration: InputDecoration(
+                                                  hintText: AppLocale.t(
+                                                    'coder_prompt',
+                                                  ),
+                                                  hintStyle: TextStyle(
+                                                    color: palette.textSecondary
+                                                        .withValues(
+                                                          alpha: 0.78,
+                                                        ),
+                                                    fontSize: 14,
+                                                  ),
+                                                  border: InputBorder.none,
+                                                  enabledBorder:
+                                                      InputBorder.none,
+                                                  focusedBorder:
+                                                      InputBorder.none,
+                                                  isCollapsed: true,
+                                                  contentPadding:
+                                                      EdgeInsets.zero,
+                                                ),
+                                                onSubmitted: (_) {
+                                                  if (!_isSending) {
+                                                    _sendMessage();
+                                                  }
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 42,
+                                          height: 44,
+                                          child: IconButton(
+                                            tooltip: _isListening
+                                                ? AppLocale.t('stop_dictation')
+                                                : AppLocale.t(
+                                                    'dictate_message',
+                                                  ),
+                                            onPressed: _isSending
+                                                ? null
+                                                : _toggleListening,
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(
+                                              _isListening
+                                                  ? LucideIcons.micOff
+                                                  : LucideIcons.mic,
+                                              color: _isListening
+                                                  ? palette.accent
+                                                  : palette.textSecondary,
+                                              size: 21,
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            left: 2,
+                                            right: 1,
+                                            bottom: 1,
+                                          ),
+                                          child: IconButton.filled(
+                                            tooltip: _isSending
+                                                ? AppLocale.t('stop')
+                                                : AppLocale.t('send'),
+                                            style: IconButton.styleFrom(
+                                              minimumSize: const Size(42, 42),
+                                              fixedSize: const Size(42, 42),
+                                              padding: EdgeInsets.zero,
+                                              backgroundColor: palette.accent,
+                                              foregroundColor: Colors.white,
+                                              shape: const CircleBorder(),
+                                            ),
+                                            onPressed: _isSending
+                                                ? _cancelGeneration
+                                                : _sendMessage,
+                                            icon: Icon(
+                                              _isSending
+                                                  ? LucideIcons.square
+                                                  : LucideIcons.arrowUp,
+                                              size: 19,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
                                 ),
-                                Expanded(
-                                  child: _loadingFiles
-                                      ? const Center(
-                                          child: NumiSkeleton(
-                                            kind: NumiSkeletonKind.files,
-                                            dense: true,
-                                          ),
-                                        )
-                                      : _files.isEmpty
-                                      ? Center(
-                                          child: Text(
-                                            _errorText ??
-                                                      AppLocale.t(
-                                                        'project_no_files',
-                                                      ),
-                                            style: TextStyle(
-                                                    color:
-                                                        palette.textSecondary,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        )
-                                      : ListView.builder(
-                                          itemCount: _files.length,
-                                          itemBuilder: (context, index) {
-                                            final file = _files[index];
-                                            return ListTile(
-                                              dense: true,
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              leading: Icon(
-                                                file.isDirectory
-                                                    ? LucideIcons.folder
-                                                          : LucideIcons
-                                                                .fileCode2,
-                                                      color:
-                                                          palette.textSecondary,
-                                                size: 18,
-                                              ),
-                                              title: Text(
-                                                file.path,
-                                                maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                        color:
-                                                            palette.textPrimary,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                                    onTap: () =>
-                                                        _previewFile(file),
-                                            );
-                                          },
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        Expanded(
-                          child: ListView.builder(
-                            controller: _scrollController,
-                            padding: const EdgeInsets.all(14),
-                            itemCount:
-                                _messages.length +
-                                      ((_isSending || _loadingMessages)
-                                          ? 1
-                                          : 0) +
-                                      ((!_isSending && !_loadingMessages)
-                                          ? 1
-                                          : 0),
-                            itemBuilder: (context, index) {
-                              if (index == _messages.length) {
-                                if (_isSending || _loadingMessages) {
-                                  return const _CoderThinking();
-                                }
-
-                                return CoderPreviewCard(
-                                  ready: previewState.ready,
-                                  openingPreview: _openingPreview,
-                                  message: previewState.message,
-                                  onOpen: _openPreview,
-                                );
-                              }
-
-                              final message = _messages[index];
-
-                              return _CoderMessageBubble(
-                                message: message,
-                                onCopy: _copyMessage,
-                                onEdit: _editMessage,
-                                onFeedback: _feedback,
-                              );
-                            },
-                          ),
-                        ),
-                        if (_pendingAttachments.isNotEmpty)
-                          Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Wrap(
-                                spacing: 6,
-                                children: _pendingAttachments.map((file) {
-                                  return InputChip(
-                                    avatar: const Icon(
-                                      LucideIcons.fileText,
-                                      size: 16,
-                                    ),
-                                    label: Text(file.name),
-                                    onDeleted: () {
-                                      setState(
-                                              () => _pendingAttachments.remove(
-                                                file,
-                                              ),
-                                      );
-                                    },
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                          ),
-                        if (_overthink)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 6),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                      ),
-                                child: Chip(
-                                        avatar: Icon(
-                                          LucideIcons.brain,
-                                          size: 16,
-                                        ),
-                                  label: Text('Sobrepensar activado'),
-                                ),
-                              ),
-                            ),
-                          ),
-                        Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  7,
-                                  12,
-                                  12,
-                                ),
-                          child: Container(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    5,
-                                    4,
-                                    5,
-                                    4,
-                                  ),
-                            decoration: BoxDecoration(
-                              color: palette.surface,
-                              borderRadius: BorderRadius.circular(25),
-                              border: Border.all(color: palette.border),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                SizedBox(
-                                  width: 42,
-                                  height: 44,
-                                  child: IconButton(
-                                    tooltip: 'Más herramientas',
-                                          onPressed: _isSending
-                                              ? null
-                                              : _openAddMenu,
-                                    padding: EdgeInsets.zero,
-                                    icon: Icon(
-                                      LucideIcons.plus,
-                                      color: palette.textSecondary,
-                                      size: 21,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      3,
-                                      10,
-                                      3,
-                                      10,
-                                    ),
-                                    child: Focus(
-                                      onKeyEvent: (node, event) {
-                                        if (event is KeyDownEvent &&
-                                            event.logicalKey ==
-                                                      LogicalKeyboardKey
-                                                          .enter &&
-                                            !HardwareKeyboard
-                                                .instance
-                                                .isShiftPressed) {
-                                          if (!_isSending) _sendMessage();
-                                          return KeyEventResult.handled;
-                                        }
-                                        return KeyEventResult.ignored;
-                                      },
-                                      child: TextField(
-                                        controller: _messageController,
-                                        focusNode: _messageFocusNode,
-                                        enabled: !_isSending,
-                                        minLines: 1,
-                                        maxLines: 5,
-                                        textCapitalization:
-                                            TextCapitalization.sentences,
-                                              keyboardType:
-                                                  TextInputType.multiline,
-                                              textInputAction:
-                                                  TextInputAction.send,
-                                        cursorColor: palette.accent,
-                                        style: TextStyle(
-                                          color: palette.textPrimary,
-                                          fontSize: 14,
-                                          height: 1.35,
-                                        ),
-                                        decoration: InputDecoration(
-                                                hintText: AppLocale.t(
-                                                  'coder_prompt',
-                                                ),
-                                          hintStyle: TextStyle(
-                                            color: palette.textSecondary
-                                                .withValues(alpha: 0.78),
-                                            fontSize: 14,
-                                          ),
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          isCollapsed: true,
-                                          contentPadding: EdgeInsets.zero,
-                                        ),
-                                        onSubmitted: (_) {
-                                          if (!_isSending) _sendMessage();
-                                        },
+                                if (_savedZipPath != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Text(
+                                      '${AppLocale.t('zip_saved')} $_savedZipPath',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: palette.textSecondary,
+                                        fontSize: 11,
                                       ),
                                     ),
                                   ),
-                                ),
-                                SizedBox(
-                                  width: 42,
-                                  height: 44,
-                                  child: IconButton(
-                                    tooltip: _isListening
-                                        ? AppLocale.t('stop_dictation')
-                                        : AppLocale.t('dictate_message'),
-                                    onPressed: _isSending
-                                        ? null
-                                        : _toggleListening,
-                                    padding: EdgeInsets.zero,
-                                    icon: Icon(
-                                      _isListening
-                                          ? LucideIcons.micOff
-                                          : LucideIcons.mic,
-                                      color: _isListening
-                                          ? palette.accent
-                                          : palette.textSecondary,
-                                      size: 21,
-                                    ),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 2,
-                                    right: 1,
-                                    bottom: 1,
-                                  ),
-                                  child: IconButton.filled(
-                                    tooltip: _isSending
-                                        ? AppLocale.t('stop')
-                                        : AppLocale.t('send'),
-                                    style: IconButton.styleFrom(
-                                      minimumSize: const Size(42, 42),
-                                      fixedSize: const Size(42, 42),
-                                      padding: EdgeInsets.zero,
-                                      backgroundColor: palette.accent,
-                                      foregroundColor: Colors.white,
-                                      shape: const CircleBorder(),
-                                    ),
-                                    onPressed: _isSending
-                                        ? _cancelGeneration
-                                        : _sendMessage,
-                                    icon: Icon(
-                                      _isSending
-                                          ? LucideIcons.square
-                                          : LucideIcons.arrowUp,
-                                      size: 19,
-                                    ),
-                                  ),
-                                ),
                               ],
                             ),
                           ),
-                        ),
-                        if (_savedZipPath != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Text(
-                              '${AppLocale.t('zip_saved')} $_savedZipPath',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+                        ],
+                      ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _buildAgentWelcome(AppPalette palette) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.sparkles, size: 28, color: palette.accent),
+          const SizedBox(height: 14),
+          Text(
+            'Agente Numination',
+            style: TextStyle(
+              color: palette.textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Describe un cambio y Coder trabajará sobre los archivos del proyecto.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: palette.textSecondary, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _buildWorkHome(AppPalette palette) {
     final desktop = MediaQuery.sizeOf(context).width >= 1100;
@@ -2880,20 +2962,20 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 class _CoderMessageBubble extends ConsumerWidget {
   const _CoderMessageBubble({
     required this.message,
+    required this.palette,
     required this.onCopy,
     required this.onEdit,
     required this.onFeedback,
   });
 
   final _CoderMessage message;
+  final AppPalette palette;
   final ValueChanged<_CoderMessage> onCopy;
   final ValueChanged<_CoderMessage> onEdit;
   final void Function(_CoderMessage, String) onFeedback;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final palette = ref.watch(appPaletteProvider);
-
     return Align(
       alignment: message.fromUser
           ? Alignment.centerRight

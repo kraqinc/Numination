@@ -7,13 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/local_project_sync.dart';
+import '../../core/models.dart';
 import '../../core/theme.dart';
 import '../../core/theme_controller.dart';
 import 'coder_chat_screen.dart';
 import '../widgets/numi_loading_animation.dart';
 
 class CoderScreen extends ConsumerStatefulWidget {
-  const CoderScreen({super.key});
+  const CoderScreen({super.key, this.createNew = false});
+
+  final bool createNew;
 
   @override
   ConsumerState<CoderScreen> createState() => _CoderScreenState();
@@ -28,6 +31,17 @@ class _CoderScreenState extends ConsumerState<CoderScreen> {
   bool _isCreating = false;
   int _importProgress = 0;
   String? _errorText;
+  bool _openingRecentProject = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.createNew) {
+      _openingRecentProject = false;
+    } else {
+      _openRecentProject();
+    }
+  }
 
   @override
   void dispose() {
@@ -45,6 +59,36 @@ class _CoderScreenState extends ConsumerState<CoderScreen> {
       _step = 1;
       _errorText = null;
     });
+  }
+
+  Future<void> _openRecentProject() async {
+    try {
+      final response = await ApiClient.get('/projects');
+      final data = ApiClient.decode(response) as Map<String, dynamic>;
+      final projects =
+          (data['projects'] as List? ?? [])
+              .whereType<Map>()
+              .map((row) => Project.fromJson(Map<String, dynamic>.from(row)))
+              .toList()
+            ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+      if (!mounted) return;
+      if (projects.isEmpty) {
+        setState(() => _openingRecentProject = false);
+        return;
+      }
+
+      final project = projects.first;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              CoderChatScreen(projectId: project.id, projectName: project.name),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _openingRecentProject = false);
+    }
   }
 
   Future<void> _chooseLocalFolder() async {
@@ -176,6 +220,14 @@ class _CoderScreenState extends ConsumerState<CoderScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = ref.watch(appPaletteProvider);
+
+    if (_openingRecentProject) {
+      return Scaffold(
+        backgroundColor: palette.background,
+        body: Center(child: CircularProgressIndicator(color: palette.accent)),
+      );
+    }
+
     final isLocal = _projectType == 'local';
     final canCreate = !isLocal || _localDirectoryPath != null;
 

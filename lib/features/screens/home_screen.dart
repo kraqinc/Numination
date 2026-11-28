@@ -131,7 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   String? _mentionLoadError;
   DateTime? _mentionConnectorsLoadedAt;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  bool _desktopSidebarOpen = false;
+  bool _desktopSidebarOpen = true;
   final FocusNode _messageFocusNode = FocusNode();
   final stt.SpeechToText _speech = stt.SpeechToText();
 
@@ -1944,7 +1944,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       icon: const Icon(LucideIcons.search),
                     ),
                     IconButton(
-                      tooltip: 'Work',
+                      tooltip: 'Coder',
                       onPressed: () => _toggleMode('coder'),
                       icon: const Icon(LucideIcons.code2),
                     ),
@@ -2297,7 +2297,7 @@ class _TopBar extends ConsumerWidget {
                     child: TextButton(
                       onPressed: onWorkTap,
                       child: Text(
-                        'Work',
+                        'Coder',
               style: TextStyle(
                 color: palette.textSecondary,
                           fontSize: 12,

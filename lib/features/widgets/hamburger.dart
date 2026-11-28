@@ -14,8 +14,8 @@ import '../../core/theme_controller.dart';
 import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
 import '../screens/credits_hub_screen.dart';
+import '../screens/coder_screen.dart';
 import '../screens/notification_screen.dart';
-import '../screens/projects_screen.dart';
 import '../screens/settings_screen.dart';
 import 'package:numination/core/numi_icons.dart';
 import 'numi_loading_animation.dart';
@@ -513,81 +513,38 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
-                decoration: BoxDecoration(
-                  color: palette.surfaceAlt,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: palette.border),
-                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 child: Row(
                   children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(22),
-                      onTap: () => _openDrawerModule(
-                        (desktopSheet) =>
-                            SettingsScreen(desktopSheet: desktopSheet),
-                      ),
-                      child: CircleAvatar(
-                        radius: 20,
-                        backgroundColor: palette.surface,
-                        backgroundImage: _resolvedAvatarUrl != null
-                            ? NetworkImage(_resolvedAvatarUrl!)
-                            : null,
-                        child: _resolvedAvatarUrl == null
-                            ? Icon(
-                                NumiIcons.person,
-                                size: 19,
-                                color: palette.textSecondary,
-                              )
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: 11),
+                    Icon(LucideIcons.sparkles, color: palette.accent, size: 19),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            username,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (widget.email.isNotEmpty)
-                            Text(
-                              widget.email,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                        ],
+                      child: Text(
+                        'Numination',
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     IconButton(
-                      tooltip: english ? 'Sign out' : 'Cerrar sesión',
-                      onPressed: () async {
-                        await ref
-                            .read(authControllerProvider.notifier)
-                            .signOut();
+                      tooltip: english ? 'New chat' : 'Nuevo chat',
+                      onPressed: () {
+                        if (!widget.desktopSidebar) Navigator.of(context).pop();
+                        widget.onNewChat();
                       },
                       icon: Icon(
-                        NumiIcons.logout,
+                        LucideIcons.squarePen,
                         color: palette.textSecondary,
-                        size: 19,
+                        size: 18,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 11),
+              const SizedBox(height: 5),
 
               Material(
                 color: palette.surfaceAlt,
@@ -641,76 +598,96 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
               ),
               const SizedBox(height: 8),
               _DrawerItem(
-                icon: NumiIcons.folder_copy_outlined,
-                label: context.l10n.projects,
+                icon: LucideIcons.code2,
+                label: 'Coder',
                 color: palette.textPrimary,
                 onTap: () {
                   if (!widget.desktopSidebar) Navigator.of(context).pop();
                   Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          ProjectsScreen(onOpenChat: widget.onSelectChat),
-                    ),
+                    MaterialPageRoute(builder: (_) => const CoderScreen()),
                   );
                 },
               ),
-              const SizedBox(height: 4),
-              _DrawerItem(
-                icon: NumiIcons.description_outlined,
-                label: context.l10n.artifacts,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) => ArtifactsScreen(desktopSheet: desktopSheet),
+              Theme(
+                data: Theme.of(context).copyWith(
+                  dividerColor: Colors.transparent,
+                  splashColor: palette.surfaceAlt,
+                  highlightColor: palette.surfaceAlt,
                 ),
-              ),
-              const SizedBox(height: 4),
-              _DrawerItem(
-                icon: NumiIcons.power_off_outlined,
-                label: context.l10n.connectors,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      ConnectorsScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              const SizedBox(height: 4),
-              _DrawerItem(
-                icon: NumiIcons.notifications_outlined,
-                label: context.l10n.notifications,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      NotificationScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              const SizedBox(height: 4),
-              _DrawerItem(
-                icon: LucideIcons.creditCard,
-                label: english ? 'Credits' : 'Créditos',
-                color: palette.textPrimary,
-                trailing: _creditsLoading
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: NumiLoadingAnimation(size: 18),
-                      )
-                    : _creditBalance == null
-                    ? null
-                    : Text(
-                        _formatCreditBalance(_creditBalance!),
-                        style: TextStyle(
-                          color: palette.accent,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
+                child: ExpansionTile(
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                  childrenPadding: const EdgeInsets.only(left: 8),
+                  leading: Icon(
+                    LucideIcons.ellipsis,
+                    size: 19,
+                    color: palette.textSecondary,
+                  ),
+                  title: Text(
+                    english ? 'More' : 'Más',
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  children: [
+                    _DrawerItem(
+                      icon: NumiIcons.description_outlined,
+                      label: context.l10n.artifacts,
+                      color: palette.textPrimary,
+                      onTap: () => _openDrawerModule(
+                        (desktopSheet) =>
+                            ArtifactsScreen(desktopSheet: desktopSheet),
                       ),
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      CreditsHubScreen(desktopSheet: desktopSheet),
+                    ),
+                    _DrawerItem(
+                      icon: NumiIcons.power_off_outlined,
+                      label: context.l10n.connectors,
+                      color: palette.textPrimary,
+                      onTap: () => _openDrawerModule(
+                        (desktopSheet) =>
+                            ConnectorsScreen(desktopSheet: desktopSheet),
+                      ),
+                    ),
+                    _DrawerItem(
+                      icon: NumiIcons.notifications_outlined,
+                      label: context.l10n.notifications,
+                      color: palette.textPrimary,
+                      onTap: () => _openDrawerModule(
+                        (desktopSheet) =>
+                            NotificationScreen(desktopSheet: desktopSheet),
+                      ),
+                    ),
+                    _DrawerItem(
+                      icon: LucideIcons.creditCard,
+                      label: english ? 'Credits' : 'Créditos',
+                      color: palette.textPrimary,
+                      trailing: _creditsLoading
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: NumiLoadingAnimation(size: 18),
+                            )
+                          : _creditBalance == null
+                          ? null
+                          : Text(
+                              _formatCreditBalance(_creditBalance!),
+                              style: TextStyle(
+                                color: palette.accent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                      onTap: () => _openDrawerModule(
+                        (desktopSheet) =>
+                            CreditsHubScreen(desktopSheet: desktopSheet),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 8),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Divider(color: palette.border, height: 1),
               ),
               Row(
@@ -829,6 +806,86 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                           );
                         },
                       ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Divider(color: palette.border, height: 1),
+              ),
+              Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _openDrawerModule(
+                    (desktopSheet) =>
+                        SettingsScreen(desktopSheet: desktopSheet),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 17,
+                          backgroundColor: palette.surfaceAlt,
+                          backgroundImage: _resolvedAvatarUrl != null
+                              ? NetworkImage(_resolvedAvatarUrl!)
+                              : null,
+                          child: _resolvedAvatarUrl == null
+                              ? Icon(
+                                  NumiIcons.person,
+                                  size: 17,
+                                  color: palette.textSecondary,
+                                )
+                              : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                username,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (widget.email.isNotEmpty)
+                                Text(
+                                  widget.email,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: english ? 'Sign out' : 'Cerrar sesión',
+                          onPressed: () async {
+                            await ref
+                                .read(authControllerProvider.notifier)
+                                .signOut();
+                          },
+                          icon: Icon(
+                            NumiIcons.logout,
+                            color: palette.textSecondary,
+                            size: 17,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
