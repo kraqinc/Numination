@@ -602,6 +602,46 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     );
   }
 
+  Future<void> _openWorkFiles() async {
+    await showAdaptiveBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: const Text('Archivos del proyecto'),
+              trailing: Text('${_files.length}'),
+            ),
+            if (_files.isEmpty)
+              const ListTile(
+                title: Text('Este proyecto todavía no tiene archivos.'),
+              ),
+            for (final file in _files)
+              ListTile(
+                leading: Icon(
+                  file.isDirectory ? LucideIcons.folder : LucideIcons.fileCode2,
+                ),
+                title: Text(
+                  file.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                enabled: !file.isDirectory,
+                onTap: file.isDirectory
+                    ? null
+                    : () {
+                        Navigator.pop(sheetContext);
+                        _previewFile(file);
+                      },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _cancelGeneration() {
     _generationToken?.cancel();
   }
@@ -2787,8 +2827,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                       ActionChip(
                         avatar: const Icon(LucideIcons.library, size: 16),
                         label: const Text('Archivos'),
-                        onPressed: () =>
-                            setState(() => _showFiles = !_showFiles),
+                        onPressed: _openWorkFiles,
                       ),
                       ActionChip(
                         avatar: const Icon(LucideIcons.plug, size: 16),
