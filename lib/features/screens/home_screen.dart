@@ -1940,35 +1940,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       backgroundColor: palette.background,
       drawer: desktop ? null : appDrawer,
       body: SafeArea(
-        child: Stack(
+        child: Row(
           children: [
-            Row(
-              children: [
-            if (desktop)
-              SizedBox(
-                width: 52,
-                child: Column(
-                  children: [
-                    IconButton(
-                      tooltip: 'Menú',
-                      onPressed: () => setState(
-                        () => _desktopSidebarOpen = !_desktopSidebarOpen,
-                      ),
-                      icon: const Icon(LucideIcons.menu),
-                    ),
-                    IconButton(
-                      tooltip: 'Buscar chats',
-                      onPressed: _openSearch,
-                      icon: const Icon(LucideIcons.search),
-                    ),
-                    IconButton(
-                      tooltip: 'Coder',
-                      onPressed: () => _toggleMode('coder'),
-                      icon: const Icon(LucideIcons.code2),
-                    ),
-                  ],
-                ),
-              ),
+            if (desktop && _desktopSidebarOpen)
+              SizedBox(width: 304, child: appDrawer),
             Expanded(
               child: Column(
                 children: [
@@ -2194,19 +2169,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     composerBar,
                 ],
               ),
-            ),
-              ],
-            ),
-            if (desktop && _desktopSidebarOpen)
-              Positioned(
-                left: 52,
-                top: 0,
-                bottom: 0,
-                child: Material(
-                  elevation: 14,
-                  color: palette.surface,
-                  child: SizedBox(width: 304, child: appDrawer),
-                ),
               ),
           ],
         ),
@@ -2240,54 +2202,17 @@ class _TopBar extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Row(
         children: [
-          if (!desktop) ...[
-          GestureDetector(
-            onTap: onMenuTap,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Icon(
-                LucideIcons.menu,
-                color: palette.textPrimary.withValues(alpha: 0.88),
-                size: 26,
-              ),
+          if (desktop) ...[
+            IconButton(
+              tooltip: 'Menú',
+              onPressed: onMenuTap,
+              icon: Icon(LucideIcons.menu, color: palette.textPrimary),
             ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: GestureDetector(
-              onTap: onSearchTap,
-              child: Container(
-                height: 42,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                decoration: BoxDecoration(
-                  color: palette.surface,
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      LucideIcons.search,
-                      color: palette.textSecondary,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        context.l10n.searchChats,
-                        style: TextStyle(
-                          color: palette.textSecondary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            IconButton(
+              tooltip: context.l10n.searchChats,
+              onPressed: onSearchTap,
+              icon: Icon(LucideIcons.search, color: palette.textSecondary),
             ),
-          ),
-          ] else ...[
             const Spacer(),
             Container(
               height: 38,
@@ -2342,6 +2267,45 @@ class _TopBar extends ConsumerWidget {
               onPressed: onPlusTap,
               icon: const Icon(LucideIcons.sparkles, size: 17),
               label: const Text('Gratis'),
+            ),
+          ] else ...[
+            GestureDetector(
+              onTap: onMenuTap,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                  LucideIcons.menu,
+                  color: palette.textPrimary.withValues(alpha: 0.88),
+                  size: 26,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: GestureDetector(
+                onTap: onSearchTap,
+                child: Container(
+                  height: 42,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: palette.surface,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.search, color: palette.textSecondary, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          context.l10n.searchChats,
+                          style: TextStyle(color: palette.textSecondary, fontSize: 15),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
           GestureDetector(
