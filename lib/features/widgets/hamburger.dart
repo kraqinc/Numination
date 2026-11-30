@@ -586,17 +586,6 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 ),
               ),
               _DrawerItem(
-                icon: LucideIcons.code2,
-                label: 'Coder',
-                color: palette.textPrimary,
-                onTap: () {
-                  if (!widget.desktopSidebar) Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ProjectsScreen()),
-                  );
-                },
-              ),
-              _DrawerItem(
                 icon: LucideIcons.plug,
                 label: context.l10n.connectors,
                 color: palette.textPrimary,
