@@ -90,7 +90,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
 
-      - name: Build signed AAB
+      - name: Build signed APK and AAB
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/keystore/numination-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -105,34 +105,40 @@ jobs:
             --build-name "1.0.${{ github.run_number }}" \
             --build-number "${{ github.run_number }}"
 
-      - name: Verify and prepare AAB
+          flutter build apk \
+            --release \
+            --build-name "1.0.${{ github.run_number }}" \
+            --build-number "${{ github.run_number }}"
+
+      - name: Verify and prepare Android packages
         run: |
           set -euo pipefail
 
-          SOURCE="build/app/outputs/bundle/release/app-release.aab"
-          OUTPUT="build/app/outputs/bundle/release/Numination.aab"
+          BUNDLE_SOURCE="build/app/outputs/bundle/release/app-release.aab"
+          APK_SOURCE="build/app/outputs/flutter-apk/app-release.apk"
+          BUNDLE_OUTPUT="build/app/outputs/bundle/release/Numination.aab"
+          APK_OUTPUT="build/app/outputs/flutter-apk/Numination.apk"
 
-          test -s "$SOURCE"
-          cp "$SOURCE" "$OUTPUT"
+          test -s "$BUNDLE_SOURCE"
+          test -s "$APK_SOURCE"
+          cp "$BUNDLE_SOURCE" "$BUNDLE_OUTPUT"
+          cp "$APK_SOURCE" "$APK_OUTPUT"
 
-          jarsigner -verify -verbose "$OUTPUT" >/dev/null
+          APKSIGNER="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -n 1)/apksigner"
+          "$APKSIGNER" verify --verbose "$APK_OUTPUT"
+          jarsigner -verify -verbose "$BUNDLE_OUTPUT" >/dev/null
 
-          SHA256="$(sha256sum "$OUTPUT" | awk '{print $1}')"
+          sha256sum "$APK_OUTPUT" "$BUNDLE_OUTPUT" > build/SHA256SUMS-android.txt
 
-          printf '%s  %s\n' \
-            "$SHA256" \
-            "Numination.aab" \
-            > build/app/outputs/bundle/release/SHA256SUMS-android.txt
+          echo "Android APK and App Bundle signatures verified."
 
-          echo "Android App Bundle signature verified."
-          echo "SHA-256: $SHA256"
-
-      - name: Upload Android App Bundle
+      - name: Upload Android APK and App Bundle
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: Numination-Android-AAB
+          name: Numination-Android
           path: |
             build/app/outputs/bundle/release/Numination.aab
-            build/app/outputs/bundle/release/SHA256SUMS-android.txt
+            build/app/outputs/flutter-apk/Numination.apk
+            build/SHA256SUMS-android.txt
           if-no-files-found: error
           retention-days: 30
