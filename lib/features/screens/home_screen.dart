@@ -1869,7 +1869,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       onSearchChats: _openSearch,
       onNewChat: _startNewChat,
       onChatDeleted: _onChatDeleted,
-      desktopSidebar: false,
+      desktopSidebar: !isMobile,
     );
 
     ref.listen(aiModesControllerProvider, (previous, next) {
@@ -1884,7 +1884,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
     final Widget composerBar = Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1080),
+        constraints: BoxConstraints(maxWidth: isMobile ? 640 : 1080),
         child: _BottomInputBar(
           controller: _messageController,
           connectorSuggestions: _mentionConnectors,
@@ -1969,7 +1969,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: palette.background,
-      drawer: isMobile ? null : appDrawer,
+      drawer: appDrawer,
       body: SafeArea(
         child: Row(
           children: [
@@ -1977,13 +1977,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               child: Column(
                 children: [
                   _TopBar(
-                    onMenuTap: () {
-                      if (isMobile) {
-                        _openMobileChatHistory();
-                      } else {
-                        _scaffoldKey.currentState?.openDrawer();
-                      }
-                    },
+                    onMenuTap: () => _scaffoldKey.currentState?.openDrawer(),
                     onSearchTap: _openSearch,
                     onGhostTap: _openGhostChat,
                     onWorkTap: () => _toggleMode('coder'),
@@ -2369,7 +2363,7 @@ class _TopBar extends ConsumerWidget {
             ),
           ] else ...[
             IconButton(
-              tooltip: 'Tus chats',
+              tooltip: 'Abrir menú',
               onPressed: onMenuTap,
               icon: Icon(LucideIcons.panelLeft, color: palette.textPrimary),
             ),
@@ -3678,8 +3672,8 @@ class _BottomInputBar extends ConsumerWidget {
                         controller: controller,
                         focusNode: focusNode,
                         enabled: !isSending,
-                        minLines: isMobileComposer ? 3 : 1,
-                        maxLines: 5,
+                        minLines: 1,
+                        maxLines: 4,
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) {
@@ -3690,12 +3684,14 @@ class _BottomInputBar extends ConsumerWidget {
                         cursorColor: palette.accent,
                         style: TextStyle(
                           color: palette.textPrimary,
-                          fontSize: isMobileComposer ? 17 : 15,
-                          height: 1.35,
+                          fontSize: isMobileComposer ? 16 : 15,
+                          height: 1.3,
                         ),
                         decoration: InputDecoration(
                           hintText: hintText,
                           hintMaxLines: 2,
+                          filled: false,
+                          fillColor: Colors.transparent,
                           hintStyle: TextStyle(
                             color: palette.textSecondary.withValues(alpha: 0.76),
                           ),
@@ -3711,8 +3707,8 @@ class _BottomInputBar extends ConsumerWidget {
                       ),
                     );
                     final addButton = SizedBox(
-                      width: 44,
-                      height: 44,
+                      width: isMobileComposer ? 40 : 44,
+                      height: isMobileComposer ? 40 : 44,
                       child: IconButton(
                         tooltip: toolsExpanded
                             ? (english ? 'Close tools' : 'Cerrar herramientas')
@@ -3738,6 +3734,10 @@ class _BottomInputBar extends ConsumerWidget {
                         ),
                       ),
                     );
+                    final idleVoiceButton = isMobileComposer &&
+                        !hasComposerContent &&
+                        !isSending &&
+                        !isListening;
                     final sendButton = Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: IconButton.filled(
@@ -3749,16 +3749,25 @@ class _BottomInputBar extends ConsumerWidget {
                                     ? (english ? 'Send message' : 'Enviar mensaje')
                                     : (english ? 'Voice input' : 'Entrada por voz'),
                         style: IconButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          fixedSize: const Size(48, 48),
+                          minimumSize: Size.square(isMobileComposer ? 40 : 48),
+                          fixedSize: Size.square(isMobileComposer ? 40 : 48),
                           padding: EdgeInsets.zero,
                           shape: const CircleBorder(),
-                          backgroundColor: isListening
-                              ? const Color(0xFFE05252)
-                              : palette.accent,
-                          foregroundColor: palette.accent.computeLuminance() > 0.42
-                              ? const Color(0xFF101820)
-                              : Colors.white,
+                          backgroundColor: idleVoiceButton
+                              ? palette.surface
+                              : isListening
+                                  ? const Color(0xFFE05252)
+                                  : palette.accent,
+                          side: BorderSide(
+                            color: idleVoiceButton
+                                ? palette.border
+                                : Colors.transparent,
+                          ),
+                          foregroundColor: idleVoiceButton
+                              ? palette.textPrimary
+                              : palette.accent.computeLuminance() > 0.42
+                                  ? const Color(0xFF101820)
+                                  : Colors.white,
                         ),
                         onPressed: isSending
                             ? onCancel
@@ -3780,17 +3789,17 @@ class _BottomInputBar extends ConsumerWidget {
                                     ? LucideIcons.arrowUp
                                     : LucideIcons.audioLines,
                             key: ValueKey((isSending, isListening, hasComposerContent)),
-                            size: 22,
+                            size: isMobileComposer ? 19 : 22,
                           ),
                         ),
                       ),
                     );
                     return Container(
                       constraints: isMobileComposer
-                          ? const BoxConstraints(minHeight: 120)
+                          ? const BoxConstraints(minHeight: 92)
                           : const BoxConstraints(),
                       padding: isMobileComposer
-                          ? const EdgeInsets.fromLTRB(15, 12, 11, 9)
+                          ? const EdgeInsets.fromLTRB(14, 8, 9, 5)
                           : const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: palette.surface,
@@ -3813,10 +3822,10 @@ class _BottomInputBar extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 Padding(
-                                  padding: const EdgeInsets.fromLTRB(3, 4, 3, 12),
+                                  padding: const EdgeInsets.fromLTRB(2, 0, 2, 6),
                                   child: inputField,
                                 ),
-                                const SizedBox(height: 7),
+                                const SizedBox(height: 1),
                                 Row(
                                   children: [
                                     addButton,

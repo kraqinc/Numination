@@ -713,6 +713,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 ),
               ] else
                 const Spacer(),
+              if (widget.desktopSidebar) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Divider(color: palette.border, height: 1),
@@ -793,6 +794,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   ),
                 ),
               ),
+              ],
             ],
           ),
         ),
