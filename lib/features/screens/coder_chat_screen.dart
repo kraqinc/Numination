@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +34,13 @@ String _coderProviderLabel(String? provider) => switch (provider) {
   'openrouter-coder' => 'OpenRouter Coder',
   _ => 'Numination Coder',
 };
+
+bool _isDesktopCoder(BuildContext context) {
+  final phonePlatform = !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+  return !phonePlatform && MediaQuery.sizeOf(context).width >= 1100;
+}
 
 class CoderPreviewState {
   final bool ready;
@@ -1368,7 +1376,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   }
 
   void _previewFile(FileItem file) {
-    if (MediaQuery.sizeOf(context).width >= 1100) {
+    if (_isDesktopCoder(context)) {
       if (!file.isDirectory) setState(() => _desktopSelectedFile = file);
       return;
     }
@@ -1665,7 +1673,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           leading: const Icon(LucideIcons.fileCode2, size: 20),
           title: Text(file.path),
           onTap: () {
-            if (MediaQuery.sizeOf(context).width < 1100) {
+            if (!_isDesktopCoder(context)) {
               Navigator.pop(context);
             }
             _previewFile(file);
@@ -1711,7 +1719,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                 leading: const Icon(LucideIcons.fileCode2, size: 18),
                 title: Text(relative),
                 onTap: () {
-                  if (MediaQuery.sizeOf(context).width < 1100) {
+                  if (!_isDesktopCoder(context)) {
                     Navigator.pop(context);
                   }
                   _previewFile(file);
@@ -1733,6 +1741,63 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     }
 
     return widgets;
+  }
+
+  Future<void> _openMobileFiles(AppPalette palette) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        height: MediaQuery.sizeOf(sheetContext).height * 0.76,
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          border: Border.all(color: palette.border),
+        ),
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: palette.textSecondary.withValues(alpha: 0.38),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.folderOpen, color: palette.accent, size: 19),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      AppLocale.t('project_files'),
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text('${_files.length}', style: TextStyle(color: palette.textSecondary)),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: palette.border),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+                children: _buildFileTree(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildDesktopFilesPane(AppPalette palette) => Container(
@@ -2015,7 +2080,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   Widget build(BuildContext context) {
     final palette = ref.watch(appPaletteProvider);
     final previewState = ref.watch(coderPreviewProvider(widget.projectId));
-    final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    final desktop = _isDesktopCoder(context);
+    final phone = MediaQuery.sizeOf(context).width < 600;
     final workHome = _messages.isEmpty && !_loadingMessages;
     final mobileWorkHome = workHome && !desktop;
 
@@ -2151,9 +2217,15 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           leading: desktop
               ? null
               : IconButton(
-                  tooltip: AppLocale.t('menu'),
-                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                  icon: const Icon(LucideIcons.menu),
+                  tooltip: mobileWorkHome
+                      ? AppLocale.t('project_files')
+                      : AppLocale.t('back_to_chats'),
+                  onPressed: mobileWorkHome
+                      ? () => _scaffoldKey.currentState?.openDrawer()
+                      : () => Navigator.of(context).maybePop(),
+                  icon: Icon(
+                    mobileWorkHome ? LucideIcons.folderOpen : LucideIcons.arrowLeft,
+                  ),
                 ),
           title: mobileWorkHome
               ? Container(
@@ -2223,6 +2295,19 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                     ),
                     icon: const Icon(LucideIcons.sparkles, size: 17),
                     label: const Text('Gratis'),
+                  ),
+                ]
+              : phone
+              ? [
+                  IconButton(
+                    tooltip: AppLocale.t('project_files'),
+                    onPressed: () => _openMobileFiles(palette),
+                    icon: const Icon(LucideIcons.folderOpen),
+                  ),
+                  IconButton(
+                    tooltip: AppLocale.t('undo_changes'),
+                    onPressed: _hasChanges ? _undoChanges : null,
+                    icon: const Icon(LucideIcons.undo2),
                   ),
                 ]
               : [
@@ -2803,7 +2888,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   );
 
   Widget _buildWorkHome(AppPalette palette) {
-    final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    final desktop = _isDesktopCoder(context);
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),

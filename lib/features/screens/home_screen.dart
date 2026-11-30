@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,8 @@ import '../widgets/search_chats.dart';
 import 'coder_chat_screen.dart' as coder_chat;
 import 'projects_screen.dart' as projects;
 import 'notification_screen.dart';
+import 'artifacts_screen.dart';
+import 'settings_screen.dart';
 import 'connectors_screen.dart';
 import 'ghost_chat.dart';
 import 'plans_screen.dart';
@@ -977,6 +980,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
+  Future<void> _openMobileChatHistory() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MobileChatHistorySheet(
+        onNewChat: _startNewChat,
+        onSelectChat: _openChat,
+      ),
+    );
+  }
+
+  void _openMobileLibrary() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ArtifactsScreen()),
+    );
+  }
+
+  void _openMobileSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+    );
+  }
+
   void _openGhostChat() {
     Navigator.of(
       context,
@@ -1833,7 +1861,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final palette = ref.watch(appPaletteProvider);
-    final isMobile = MediaQuery.sizeOf(context).width < 700;
+    final isPhonePlatform = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    final isMobile = isPhonePlatform || MediaQuery.sizeOf(context).width < 520;
     final english = AppErrorMessages.isEnglish;
     final email = auth is AuthAuthenticated ? auth.email : '';
 
@@ -1885,7 +1916,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           hintText: _composerHint,
           webSearchEnabled: _webSearchForNextMessage,
           imageGenerationEnabled: _imageGenerationForNextMessage,
-          showPromptStarters: !_isLoadingHistory && _messages.isEmpty,
+          showPromptStarters: !isMobile &&
+              !_isLoadingHistory &&
+              _messages.isEmpty,
           promptStarters: _promptStarters,
           onRemoveAttachment: (file) {
             setState(() {
@@ -1945,7 +1978,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: palette.background,
-      drawer: appDrawer,
+      drawer: isMobile ? null : appDrawer,
       body: SafeArea(
         child: Row(
           children: [
@@ -1954,7 +1987,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 children: [
                   _TopBar(
                     onMenuTap: () {
-                      _scaffoldKey.currentState?.openDrawer();
+                      if (isMobile) {
+                        _openMobileChatHistory();
+                      } else {
+                        _scaffoldKey.currentState?.openDrawer();
+                      }
                     },
                     onSearchTap: _openSearch,
                     onGhostTap: _openGhostChat,
@@ -2235,6 +2272,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           ],
         ),
       ),
+      bottomNavigationBar: isMobile
+          ? NavigationBar(
+              height: 66,
+              backgroundColor: palette.surface,
+              indicatorColor: palette.accent.withValues(alpha: 0.14),
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              selectedIndex: 0,
+              onDestinationSelected: (index) {
+                switch (index) {
+                  case 1:
+                    _toggleMode('coder');
+                    break;
+                  case 2:
+                    _openMobileLibrary();
+                    break;
+                  case 3:
+                    _openMobileSettings();
+                    break;
+                }
+              },
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(LucideIcons.messageCircle),
+                  selectedIcon: Icon(LucideIcons.messageCircle, color: palette.accent),
+                  label: english ? 'Chat' : 'Chat',
+                ),
+                NavigationDestination(
+                  icon: const Icon(LucideIcons.code2),
+                  label: 'Coder',
+                ),
+                NavigationDestination(
+                  icon: const Icon(LucideIcons.library),
+                  label: english ? 'Library' : 'Archivos',
+                ),
+                NavigationDestination(
+                  icon: const Icon(LucideIcons.userRound),
+                  label: english ? 'Account' : 'Cuenta',
+                ),
+              ],
+            )
+          : null,
     );
   }
 }
@@ -2262,7 +2340,11 @@ class _TopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = ref.watch(appPaletteProvider);
-    final desktop = MediaQuery.sizeOf(context).width >= 1100;
+    final phonePlatform = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    final desktop =
+        !phonePlatform && MediaQuery.sizeOf(context).width >= 1100;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
@@ -2335,17 +2417,10 @@ class _TopBar extends ConsumerWidget {
               label: const Text('Gratis'),
             ),
           ] else ...[
-            GestureDetector(
-              onTap: onMenuTap,
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(
-                  LucideIcons.menu,
-                  color: palette.textPrimary.withValues(alpha: 0.88),
-                  size: 26,
-                ),
-              ),
+            IconButton(
+              tooltip: 'Tus chats',
+              onPressed: onMenuTap,
+              icon: Icon(LucideIcons.messagesSquare, color: palette.textPrimary),
             ),
             const SizedBox(width: 4),
             Expanded(
@@ -2372,6 +2447,249 @@ class _TopBar extends ConsumerWidget {
                 color: palette.textPrimary.withValues(alpha: 0.8),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileChatHistorySheet extends ConsumerStatefulWidget {
+  const _MobileChatHistorySheet({
+    required this.onNewChat,
+    required this.onSelectChat,
+  });
+
+  final VoidCallback onNewChat;
+  final ValueChanged<ChatSession> onSelectChat;
+
+  @override
+  ConsumerState<_MobileChatHistorySheet> createState() =>
+      _MobileChatHistorySheetState();
+}
+
+class _MobileChatHistorySheetState
+    extends ConsumerState<_MobileChatHistorySheet> {
+  final _searchController = TextEditingController();
+  List<ChatSession> _chats = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadChats();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadChats() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final response = await ApiClient.get('/chats');
+      final data = ApiClient.decode(response) as Map<String, dynamic>;
+      final chats = (data['chats'] as List? ?? [])
+          .whereType<Map>()
+          .map((row) => ChatSession.fromJson(Map<String, dynamic>.from(row)))
+          .where((chat) => !chat.isGhost)
+          .toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      if (!mounted) return;
+      setState(() {
+        _chats = chats;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = AppErrorMessages.fromException(
+          error,
+          fallback: AppErrorMessages.historyLoadFailed,
+        );
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ref.watch(appPaletteProvider);
+    final english = AppErrorMessages.isEnglish;
+    final query = _searchController.text.trim().toLowerCase();
+    final chats = _chats
+        .where((chat) => query.isEmpty || chat.title.toLowerCase().contains(query))
+        .toList();
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Container(
+      height: MediaQuery.sizeOf(context).height * 0.84,
+      padding: EdgeInsets.fromLTRB(20, 10, 20, 16 + bottomInset),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border.all(color: palette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: palette.textSecondary.withValues(alpha: 0.36),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  english ? 'Your chats' : 'Tus chats',
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.45,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: english ? 'Refresh' : 'Actualizar',
+                onPressed: _loading ? null : _loadChats,
+                icon: Icon(LucideIcons.refreshCw, color: palette.textSecondary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _searchController,
+            onChanged: (_) => setState(() {}),
+            style: TextStyle(color: palette.textPrimary),
+            decoration: InputDecoration(
+              hintText: english ? 'Search conversations' : 'Buscar conversaciones',
+              prefixIcon: Icon(LucideIcons.search, color: palette.textSecondary),
+              filled: true,
+              fillColor: palette.surfaceAlt,
+              contentPadding: const EdgeInsets.symmetric(vertical: 13),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: palette.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: palette.border),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                widget.onNewChat();
+              },
+              icon: const Icon(LucideIcons.squarePen, size: 18),
+              label: Text(english ? 'New chat' : 'Nuevo chat'),
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accent,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            english ? 'RECENTS' : 'RECIENTES',
+            style: TextStyle(
+              color: palette.textSecondary,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.15,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _loading
+                ? Center(child: CircularProgressIndicator(color: palette.accent))
+                : _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: palette.textSecondary)),
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: _loadChats,
+                          icon: const Icon(LucideIcons.refreshCw, size: 16),
+                          label: Text(english ? 'Try again' : 'Reintentar'),
+                        ),
+                      ],
+                    ),
+                  )
+                : chats.isEmpty
+                ? Center(
+                    child: Text(
+                      query.isEmpty
+                          ? (english ? 'Your conversations will appear here.' : 'Tus conversaciones aparecerán aquí.')
+                          : (english ? 'No matches found.' : 'No hay chats que coincidan.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: palette.textSecondary, fontSize: 13),
+                    ),
+                  )
+                : ListView.separated(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    itemCount: chats.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 3),
+                    itemBuilder: (context, index) {
+                      final chat = chats[index];
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        leading: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: palette.surfaceAlt,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            chat.mode == 'coder' ? LucideIcons.code2 : LucideIcons.messageCircle,
+                            size: 18,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                        title: Text(
+                          chat.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: palette.textPrimary, fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          chat.mode == 'coder' ? 'Coder' : (english ? 'Chat' : 'Chat'),
+                          style: TextStyle(color: palette.textSecondary, fontSize: 11),
+                        ),
+                        trailing: Icon(LucideIcons.chevronRight, size: 17, color: palette.textSecondary),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          widget.onSelectChat(chat);
+                        },
+                      );
+                    },
+                  ),
           ),
         ],
       ),
