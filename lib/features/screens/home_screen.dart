@@ -2420,7 +2420,7 @@ class _TopBar extends ConsumerWidget {
             IconButton(
               tooltip: 'Tus chats',
               onPressed: onMenuTap,
-              icon: Icon(LucideIcons.messagesSquare, color: palette.textPrimary),
+              icon: Icon(LucideIcons.panelLeft, color: palette.textPrimary),
             ),
             const SizedBox(width: 4),
             Expanded(
@@ -2431,9 +2431,12 @@ class _TopBar extends ConsumerWidget {
                 style: TextStyle(color: palette.textPrimary, fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.4),
               ),
             ),
-            IconButton(tooltip: context.l10n.searchChats, visualDensity: VisualDensity.compact, onPressed: onSearchTap, icon: Icon(LucideIcons.search, color: palette.textSecondary, size: 21)),
-            IconButton(tooltip: 'Nuevo chat', visualDensity: VisualDensity.compact, onPressed: onNewChatTap, icon: Icon(LucideIcons.squarePen, color: palette.textSecondary, size: 20)),
-            IconButton(tooltip: 'Notificaciones', visualDensity: VisualDensity.compact, onPressed: onNotificationsTap, icon: Icon(LucideIcons.bell, color: palette.textSecondary, size: 20)),
+            IconButton(
+              tooltip: 'Modo privado',
+              visualDensity: VisualDensity.compact,
+              onPressed: onGhostTap,
+              icon: Icon(LucideIcons.hatGlasses, color: palette.textSecondary, size: 21),
+            ),
           ],
           if (desktop) GestureDetector(
             onTap: onGhostTap,
@@ -2994,7 +2997,7 @@ class _PlacePreviewCard extends StatelessWidget {
       color: colors.surfaceContainerHighest,
       child: Center(
         child: Icon(
-          Icons.map_outlined,
+          LucideIcons.map,
           size: 32,
           color: colors.onSurfaceVariant,
         ),
@@ -3090,7 +3093,7 @@ class _PlacePreviewCard extends StatelessWidget {
                       Row(
                         children: [
                           Icon(
-                            Icons.location_on_outlined,
+                            LucideIcons.mapPin,
                             size: 14,
                             color: colors.primary,
                           ),
@@ -3110,7 +3113,7 @@ class _PlacePreviewCard extends StatelessWidget {
                 ),
 
                 Icon(
-                  Icons.open_in_new,
+                  LucideIcons.externalLink,
                   size: 16,
                   color: colors.onSurfaceVariant,
                 ),
@@ -3870,7 +3873,7 @@ class _BottomInputBar extends ConsumerWidget {
                                       ? LucideIcons.square
                                       : hasComposerContent
                                       ? LucideIcons.arrowUp
-                                      : Icons.graphic_eq_rounded,
+                                      : LucideIcons.audioLines,
                                   key: ValueKey((
                                     isSending,
                                     isListening,

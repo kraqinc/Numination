@@ -2217,17 +2217,26 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           leading: desktop
               ? null
               : IconButton(
-                  tooltip: mobileWorkHome
-                      ? AppLocale.t('project_files')
-                      : AppLocale.t('back_to_chats'),
-                  onPressed: mobileWorkHome
-                      ? () => _scaffoldKey.currentState?.openDrawer()
-                      : () => Navigator.of(context).maybePop(),
-                  icon: Icon(
-                    mobileWorkHome ? LucideIcons.folderOpen : LucideIcons.arrowLeft,
-                  ),
+                  tooltip: AppLocale.t('project_files'),
+                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                  icon: const Icon(LucideIcons.panelLeft),
                 ),
-          title: mobileWorkHome
+          title: phone
+              ? TextButton.icon(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(LucideIcons.arrowLeft, size: 19),
+                  label: Text(
+                    AppLocale.t('back_to_chats'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textPrimary,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                )
+              : mobileWorkHome
               ? Container(
                   height: 38,
                   padding: const EdgeInsets.all(3),
@@ -2285,7 +2294,15 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                     ),
                   ],
                 ),
-          actions: mobileWorkHome
+          actions: phone
+              ? [
+                  IconButton(
+                    tooltip: AppLocale.t('download_project_zip'),
+                    onPressed: _downloadProject,
+                    icon: const Icon(LucideIcons.cloudDownload),
+                  ),
+                ]
+              : mobileWorkHome
               ? [
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
@@ -2775,7 +2792,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             ),
                                           ),
                                         ),
-                                        SizedBox(
+                                        if (!phone) SizedBox(
                                           width: 42,
                                           height: 44,
                                           child: IconButton(
@@ -2799,7 +2816,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             ),
                                           ),
                                         ),
-                                        Padding(
+                                        if (!phone) Padding(
                                           padding: const EdgeInsets.only(
                                             left: 2,
                                             right: 1,
@@ -2828,6 +2845,46 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             ),
                                           ),
                                         ),
+                                        if (phone)
+                                          ValueListenableBuilder<TextEditingValue>(
+                                            valueListenable: _messageController,
+                                            builder: (context, value, _) {
+                                              final hasText = value.text.trim().isNotEmpty;
+                                              return Padding(
+                                                padding: const EdgeInsets.only(bottom: 1),
+                                                child: IconButton.filled(
+                                                  tooltip: _isSending
+                                                      ? AppLocale.t('stop')
+                                                      : hasText
+                                                          ? AppLocale.t('send')
+                                                          : AppLocale.t('dictate_message'),
+                                                  onPressed: _isSending
+                                                      ? _cancelGeneration
+                                                      : hasText
+                                                          ? _sendMessage
+                                                          : _toggleListening,
+                                                  style: IconButton.styleFrom(
+                                                    minimumSize: const Size(44, 44),
+                                                    fixedSize: const Size(44, 44),
+                                                    padding: EdgeInsets.zero,
+                                                    backgroundColor: _isListening
+                                                        ? palette.accent.withValues(alpha: 0.18)
+                                                        : palette.surfaceAlt,
+                                                    foregroundColor: palette.textPrimary,
+                                                    shape: const CircleBorder(),
+                                                  ),
+                                                  icon: Icon(
+                                                    _isSending
+                                                        ? LucideIcons.square
+                                                        : hasText
+                                                            ? LucideIcons.arrowUp
+                                                            : LucideIcons.audioLines,
+                                                    size: 20,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -2889,6 +2946,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
   Widget _buildWorkHome(AppPalette palette) {
     final desktop = _isDesktopCoder(context);
+    final phone = MediaQuery.sizeOf(context).width < 600;
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
@@ -2947,6 +3005,36 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                         ),
                         Row(
                           children: [
+                            if (phone) ...[
+                              IconButton(
+                                tooltip: 'Adjuntar',
+                                onPressed: _isSending ? null : _openAddMenu,
+                                icon: const Icon(LucideIcons.plus, size: 20),
+                              ),
+                              const Spacer(),
+                              ValueListenableBuilder<TextEditingValue>(
+                                valueListenable: _messageController,
+                                builder: (context, value, _) {
+                                  final hasText = value.text.trim().isNotEmpty;
+                                  return IconButton.filled(
+                                    tooltip: hasText ? 'Enviar' : 'Dictar mensaje',
+                                    onPressed: _isSending
+                                        ? _cancelGeneration
+                                        : hasText
+                                            ? _sendMessage
+                                            : _toggleListening,
+                                    icon: Icon(
+                                      _isSending
+                                          ? LucideIcons.square
+                                          : hasText
+                                              ? LucideIcons.arrowUp
+                                              : LucideIcons.audioLines,
+                                      size: 19,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ] else ...[
                             TextButton.icon(
                               onPressed: _isSending ? null : _openAddMenu,
                               icon: const Icon(LucideIcons.plus, size: 17),
@@ -2988,6 +3076,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                 size: 19,
                               ),
                             ),
+                            ],
                           ],
                         ),
                       ],
