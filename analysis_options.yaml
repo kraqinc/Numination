@@ -3,7 +3,6 @@ analyzer:
     - build/**
     - android/**
     - ios/**
-    - windows/**
     - linux/**
     - macos/**
 include: package:flutter_lints/flutter.yaml

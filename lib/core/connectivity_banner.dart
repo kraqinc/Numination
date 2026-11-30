@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:numination/core/error_messages.dart';
 import 'package:numination/core/numi_icons.dart';
 
-/// Wraps the app and shows a sliding in-app notification banner whenever
-/// the device loses network connectivity, from any screen. Disappears
-/// automatically once connectivity returns.
+/// Watches actual internet reachability, not only whether Wi-Fi/mobile data is
+/// switched on. Network interfaces can remain present with no route to the
+/// internet (for example, an access point without uplink or mobile radio with
+/// no signal).
 class ConnectivityBanner extends StatefulWidget {
   const ConnectivityBanner({super.key, required this.child});
 
@@ -16,37 +19,86 @@ class ConnectivityBanner extends StatefulWidget {
   State<ConnectivityBanner> createState() => _ConnectivityBannerState();
 }
 
-class _ConnectivityBannerState extends State<ConnectivityBanner> {
+class _ConnectivityBannerState extends State<ConnectivityBanner>
+    with WidgetsBindingObserver {
   StreamSubscription<List<ConnectivityResult>>? _sub;
+  Timer? _probeTimer;
   bool _isOffline = false;
+  bool _checking = false;
+  int _failedChecks = 0;
 
   @override
   void initState() {
     super.initState();
-    _checkInitial();
-    _sub = Connectivity().onConnectivityChanged.listen(_onChange);
+    WidgetsBinding.instance.addObserver(this);
+    _sub = Connectivity().onConnectivityChanged.listen((_) {
+      unawaited(_checkInternet());
+    });
+    unawaited(_checkInternet());
+    _probeTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => unawaited(_checkInternet()),
+    );
   }
 
-  Future<void> _checkInitial() async {
-    final results = await Connectivity().checkConnectivity();
-    _onChange(results);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_checkInternet());
   }
 
-  void _onChange(List<ConnectivityResult> results) {
-    final offline = results.every((r) => r == ConnectivityResult.none);
-    if (offline != _isOffline && mounted) {
-      setState(() => _isOffline = offline);
+  Future<void> _checkInternet() async {
+    if (_checking) return;
+    _checking = true;
+    try {
+      final networks = await Connectivity().checkConnectivity();
+      if (networks.every((result) => result == ConnectivityResult.none)) {
+        _failedChecks = 2;
+        _setOffline(true);
+        return;
+      }
+
+      // A successful link-layer check is not enough: test a tiny HTTPS
+      // response so Wi-Fi without uplink and dead mobile data are detected.
+      final response = await http
+          .get(Uri.https('connectivitycheck.gstatic.com', '/generate_204'))
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 204) {
+        _failedChecks = 0;
+        _setOffline(false);
+      } else {
+        _recordFailure();
+      }
+    } catch (_) {
+      _recordFailure();
+    } finally {
+      _checking = false;
     }
+  }
+
+  void _recordFailure() {
+    _failedChecks++;
+    if (_failedChecks >= 2) _setOffline(true);
+  }
+
+  void _setOffline(bool offline) {
+    if (offline == _isOffline || !mounted) return;
+    setState(() => _isOffline = offline);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _probeTimer?.cancel();
     _sub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final message = AppErrorMessages.isEnglish
+        ? 'No internet connection. Check Wi-Fi or mobile data.'
+        : 'No hay conexión a internet. Revisa el Wi-Fi o los datos móviles.';
+
     return Stack(
       children: [
         widget.child,
@@ -77,17 +129,17 @@ class _ConnectivityBannerState extends State<ConnectivityBanner> {
                         vertical: 14,
                       ),
                       child: Row(
-                        children: const [
-                          Icon(
+                        children: [
+                          const Icon(
                             NumiIcons.wifi_off_rounded,
                             color: Colors.white,
                             size: 20,
                           ),
-                          SizedBox(width: 12),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'No tienes conexión a WiFi. Conéctate e intenta de nuevo.',
-                              style: TextStyle(
+                              message,
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,

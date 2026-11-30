@@ -27,7 +27,8 @@ import '../widgets/hamburger.dart';
 import '../widgets/no_credits_widget.dart';
 import '../widgets/search_chats.dart';
 import 'coder_chat_screen.dart' as coder_chat;
-import 'coder_screen.dart' as coder;
+import 'projects_screen.dart' as projects;
+import 'notification_screen.dart';
 import 'connectors_screen.dart';
 import 'ghost_chat.dart';
 import 'plans_screen.dart';
@@ -720,7 +721,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
       Navigator.of(context)
           .push<void>(
-            MaterialPageRoute<void>(builder: (_) => const coder.CoderScreen()),
+            MaterialPageRoute<void>(builder: (_) => const projects.ProjectsScreen()),
           )
           .then((_) {
             if (mounted) setState(() => _chatRevision++);
@@ -980,6 +981,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const GhostChatScreen()));
+  }
+
+  void _openNotifications() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const NotificationScreen()),
+    );
   }
 
   Future<void> _toggleListening() async {
@@ -1826,6 +1833,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final palette = ref.watch(appPaletteProvider);
+    final isMobile = MediaQuery.sizeOf(context).width < 700;
+    final english = AppErrorMessages.isEnglish;
     final email = auth is AuthAuthenticated ? auth.email : '';
 
     final availableModes =
@@ -1951,6 +1960,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     onGhostTap: _openGhostChat,
                     onWorkTap: () => _toggleMode('coder'),
                     onPlusTap: _openPlans,
+                    onNewChatTap: _startNewChat,
+                    onNotificationsTap: _openNotifications,
                   ),
                   Expanded(
                     child: GestureDetector(
@@ -2129,18 +2140,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      if (isMobile) ...[
+                                        Container(
+                                          width: 48,
+                                          height: 48,
+                                          decoration: BoxDecoration(
+                                            color: palette.surfaceAlt,
+                                            borderRadius: BorderRadius.circular(17),
+                                            border: Border.all(color: palette.border),
+                                          ),
+                                          child: Icon(LucideIcons.sparkles, color: palette.accent, size: 23),
+                                        ),
+                                        const SizedBox(height: 18),
+                                      ],
                                       Text(
-                                        'Listo cuando quieras.',
+                                        isMobile ? (english ? 'What’s on your mind?' : '¿Qué tienes en mente?') : (english ? 'Ready when you are.' : 'Listo cuando quieras.'),
                                         textAlign: TextAlign.center,
                                         style: TextStyle(
                                           color: palette.textPrimary,
-                                          fontSize: 26,
-                                          fontWeight: FontWeight.w500,
-                                          letterSpacing: -0.5,
+                                          fontSize: isMobile ? 25 : 26,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: -0.6,
                                         ),
                                       ),
-                                      const SizedBox(height: 12),
-                                      composerBar,
+                                      if (isMobile) ...[
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          english ? 'Ask a question, explore an idea, or start something new.' : 'Pregunta, explora una idea o empieza algo nuevo.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(color: palette.textSecondary, fontSize: 13),
+                                        ),
+                                        const SizedBox(height: 24),
+                                        SizedBox(
+                                          height: 78,
+                                          child: ListView.separated(
+                                            scrollDirection: Axis.horizontal,
+                                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                                            itemCount: 3,
+                                            separatorBuilder: (_, _) => const SizedBox(width: 9),
+                                            itemBuilder: (context, index) {
+                                              final starter = _promptStarters[index];
+                                              return SizedBox(
+                                                width: 148,
+                                                child: OutlinedButton(
+                                                  onPressed: () => _selectPromptStarter(starter),
+                                                  style: OutlinedButton.styleFrom(
+                                                    alignment: Alignment.centerLeft,
+                                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                                    side: BorderSide(color: palette.border),
+                                                    backgroundColor: palette.surface,
+                                                    foregroundColor: palette.textPrimary,
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    children: [
+                                                      Icon(starter.icon, size: 17, color: palette.accent),
+                                                      const SizedBox(height: 6),
+                                                      Text(starter.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        const SizedBox(height: 12),
+                                        composerBar,
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -2155,8 +2224,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       resetAt: _creditsResetAt,
                       onViewPlans: _openPlans,
                     )
-                  else if (_messages.isNotEmpty || _isLoadingHistory)
-                    composerBar,
+                  else if (_messages.isNotEmpty || _isLoadingHistory || isMobile)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(10, 8, 10, isMobile ? 8 : 0),
+                      child: composerBar,
+                    ),
                 ],
               ),
               ),
@@ -2174,6 +2246,8 @@ class _TopBar extends ConsumerWidget {
     required this.onGhostTap,
     required this.onWorkTap,
     required this.onPlusTap,
+    required this.onNewChatTap,
+    required this.onNotificationsTap,
   });
 
   final VoidCallback onMenuTap;
@@ -2182,6 +2256,8 @@ class _TopBar extends ConsumerWidget {
   final VoidCallback onGhostTap;
   final VoidCallback onWorkTap;
   final VoidCallback onPlusTap;
+  final VoidCallback onNewChatTap;
+  final VoidCallback onNotificationsTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2273,32 +2349,18 @@ class _TopBar extends ConsumerWidget {
             ),
             const SizedBox(width: 4),
             Expanded(
-              child: GestureDetector(
-                onTap: onSearchTap,
-                child: Container(
-                  height: 42,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: palette.surface,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.search, color: palette.textSecondary, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          context.l10n.searchChats,
-                          style: TextStyle(color: palette.textSecondary, fontSize: 15),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              child: Text(
+                'Numination',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: palette.textPrimary, fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.4),
               ),
             ),
+            IconButton(tooltip: context.l10n.searchChats, visualDensity: VisualDensity.compact, onPressed: onSearchTap, icon: Icon(LucideIcons.search, color: palette.textSecondary, size: 21)),
+            IconButton(tooltip: 'Nuevo chat', visualDensity: VisualDensity.compact, onPressed: onNewChatTap, icon: Icon(LucideIcons.squarePen, color: palette.textSecondary, size: 20)),
+            IconButton(tooltip: 'Notificaciones', visualDensity: VisualDensity.compact, onPressed: onNotificationsTap, icon: Icon(LucideIcons.bell, color: palette.textSecondary, size: 20)),
           ],
-          GestureDetector(
+          if (desktop) GestureDetector(
             onTap: onGhostTap,
             behavior: HitTestBehavior.opaque,
             child: Padding(

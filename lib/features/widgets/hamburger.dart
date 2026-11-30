@@ -14,7 +14,7 @@ import '../../core/theme_controller.dart';
 import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
 import '../screens/credits_hub_screen.dart';
-import '../screens/coder_screen.dart';
+import '../screens/projects_screen.dart';
 import '../screens/notification_screen.dart';
 import '../screens/settings_screen.dart';
 import 'package:numination/core/numi_icons.dart';
@@ -603,7 +603,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 onTap: () {
                   if (!widget.desktopSidebar) Navigator.of(context).pop();
                   Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const CoderScreen()),
+                    MaterialPageRoute(builder: (_) => const ProjectsScreen()),
                   );
                 },
               ),
