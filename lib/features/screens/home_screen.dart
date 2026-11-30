@@ -993,18 +993,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  void _openMobileLibrary() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ArtifactsScreen()),
-    );
-  }
-
-  void _openMobileSettings() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-    );
-  }
-
   void _openGhostChat() {
     Navigator.of(
       context,
@@ -1878,6 +1866,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       availableModes: availableModes,
       onSelectMode: _toggleMode,
       onSelectChat: _openChat,
+      onSearchChats: _openSearch,
       onNewChat: _startNewChat,
       onChatDeleted: _onChatDeleted,
       desktopSidebar: false,
@@ -1913,7 +1902,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           isAttaching: _isAttaching,
           overthink: _overthink,
           pendingAttachments: _pendingAttachments,
-          hintText: _composerHint,
+          hintText: isMobile
+              ? (english ? 'How can I help you today?' : '¿Cómo puedo ayudarte hoy?')
+              : _composerHint,
           webSearchEnabled: _webSearchForNextMessage,
           imageGenerationEnabled: _imageGenerationForNextMessage,
           showPromptStarters: !isMobile &&
@@ -2165,7 +2156,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 ),
                               ),
                             ),
-                          if (!_hasNoCredits &&
+                          if (!isMobile &&
+                              !_hasNoCredits &&
                               !_isLoadingHistory &&
                               _messages.isEmpty)
                             Positioned.fill(
@@ -2272,47 +2264,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           ],
         ),
       ),
-      bottomNavigationBar: isMobile
-          ? NavigationBar(
-              height: 66,
-              backgroundColor: palette.surface,
-              indicatorColor: palette.accent.withValues(alpha: 0.14),
-              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-              selectedIndex: 0,
-              onDestinationSelected: (index) {
-                switch (index) {
-                  case 1:
-                    _toggleMode('coder');
-                    break;
-                  case 2:
-                    _openMobileLibrary();
-                    break;
-                  case 3:
-                    _openMobileSettings();
-                    break;
-                }
-              },
-              destinations: [
-                NavigationDestination(
-                  icon: const Icon(LucideIcons.messageCircle),
-                  selectedIcon: Icon(LucideIcons.messageCircle, color: palette.accent),
-                  label: english ? 'Chat' : 'Chat',
-                ),
-                NavigationDestination(
-                  icon: const Icon(LucideIcons.code2),
-                  label: 'Coder',
-                ),
-                NavigationDestination(
-                  icon: const Icon(LucideIcons.library),
-                  label: english ? 'Library' : 'Archivos',
-                ),
-                NavigationDestination(
-                  icon: const Icon(LucideIcons.userRound),
-                  label: english ? 'Account' : 'Cuenta',
-                ),
-              ],
-            )
-          : null,
     );
   }
 }
@@ -2423,14 +2374,7 @@ class _TopBar extends ConsumerWidget {
               icon: Icon(LucideIcons.panelLeft, color: palette.textPrimary),
             ),
             const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                'Numination',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: palette.textPrimary, fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.4),
-              ),
-            ),
+            const Spacer(),
             IconButton(
               tooltip: 'Modo privado',
               visualDensity: VisualDensity.compact,
@@ -3718,174 +3662,184 @@ class _BottomInputBar extends ConsumerWidget {
                     final hasComposerContent =
                         editingValue.text.trim().isNotEmpty ||
                         pendingAttachments.isNotEmpty;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
+                    final isMobileComposer =
+                        MediaQuery.sizeOf(context).width < 600;
+                    final inputField = Focus(
+                      onKeyEvent: (node, event) {
+                        if (event is KeyDownEvent &&
+                            event.logicalKey == LogicalKeyboardKey.enter &&
+                            !HardwareKeyboard.instance.isShiftPressed) {
+                          if (!isSending) onSend();
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: TextField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        enabled: !isSending,
+                        minLines: isMobileComposer ? 3 : 1,
+                        maxLines: 5,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) {
+                          if (!isSending) onSend();
+                        },
+                        textCapitalization: TextCapitalization.sentences,
+                        enableInteractiveSelection: true,
+                        cursorColor: palette.accent,
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: isMobileComposer ? 17 : 15,
+                          height: 1.35,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: hintText,
+                          hintMaxLines: 2,
+                          hintStyle: TextStyle(
+                            color: palette.textSecondary.withValues(alpha: 0.76),
+                          ),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          errorBorder: InputBorder.none,
+                          focusedErrorBorder: InputBorder.none,
+                          isCollapsed: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
                       ),
+                    );
+                    final addButton = SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: IconButton(
+                        tooltip: toolsExpanded
+                            ? (english ? 'Close tools' : 'Cerrar herramientas')
+                            : (english ? 'More tools' : 'Más herramientas'),
+                        onPressed: isAttaching ? null : onToggleTools,
+                        padding: EdgeInsets.zero,
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          child: isAttaching
+                              ? const SizedBox(
+                                  key: ValueKey('loading'),
+                                  width: 19,
+                                  height: 19,
+                                  child: NumiLoadingAnimation(),
+                                )
+                              : Icon(
+                                  toolsExpanded ? LucideIcons.x : LucideIcons.plus,
+                                  key: ValueKey(toolsExpanded),
+                                  color: toolsExpanded
+                                      ? palette.accent
+                                      : palette.textSecondary,
+                                ),
+                        ),
+                      ),
+                    );
+                    final sendButton = Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: IconButton.filled(
+                        tooltip: isSending
+                            ? (english ? 'Stop generation' : 'Detener generación')
+                            : isListening
+                                ? (english ? 'Stop voice input' : 'Detener micrófono')
+                                : hasComposerContent
+                                    ? (english ? 'Send message' : 'Enviar mensaje')
+                                    : (english ? 'Voice input' : 'Entrada por voz'),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          fixedSize: const Size(48, 48),
+                          padding: EdgeInsets.zero,
+                          shape: const CircleBorder(),
+                          backgroundColor: isListening
+                              ? const Color(0xFFE05252)
+                              : palette.accent,
+                          foregroundColor: palette.accent.computeLuminance() > 0.42
+                              ? const Color(0xFF101820)
+                              : Colors.white,
+                        ),
+                        onPressed: isSending
+                            ? onCancel
+                            : isListening
+                                ? onMicTap
+                                : hasComposerContent
+                                    ? onSend
+                                    : onMicTap,
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          transitionBuilder: (child, animation) => ScaleTransition(
+                            scale: animation,
+                            child: FadeTransition(opacity: animation, child: child),
+                          ),
+                          child: Icon(
+                            isSending || isListening
+                                ? LucideIcons.square
+                                : hasComposerContent
+                                    ? LucideIcons.arrowUp
+                                    : LucideIcons.audioLines,
+                            key: ValueKey((isSending, isListening, hasComposerContent)),
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    );
+                    return Container(
+                      constraints: isMobileComposer
+                          ? const BoxConstraints(minHeight: 120)
+                          : const BoxConstraints(),
+                      padding: isMobileComposer
+                          ? const EdgeInsets.fromLTRB(15, 12, 11, 9)
+                          : const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: palette.surface,
-                        borderRadius: BorderRadius.circular(36),
+                        borderRadius: BorderRadius.circular(
+                          isMobileComposer ? 28 : 36,
+                        ),
                         border: Border.all(color: palette.border),
+                        boxShadow: isMobileComposer
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.10),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 7),
+                                ),
+                              ]
+                            : const [],
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          SizedBox(
-                            width: 42,
-                            height: 44,
-                            child: IconButton(
-                              tooltip: toolsExpanded
-                                  ? (english
-                                        ? 'Close tools'
-                                        : 'Cerrar herramientas')
-                                  : (english
-                                        ? 'More tools'
-                                        : 'Más herramientas'),
-                              onPressed: isAttaching ? null : onToggleTools,
-                              padding: EdgeInsets.zero,
-                              icon: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 180),
-                                child: isAttaching
-                                    ? const SizedBox(
-                                        key: ValueKey('loading'),
-                                        width: 19,
-                                        height: 19,
-                                        child: NumiLoadingAnimation(),
-                                      )
-                                    : Icon(
-                                        toolsExpanded
-                                            ? LucideIcons.x
-                                            : LucideIcons.plus,
-                                        key: ValueKey(toolsExpanded),
-                                        color: toolsExpanded
-                                            ? palette.accent
-                                            : palette.textSecondary,
-                                      ),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(3, 9, 3, 11),
-                              child: Focus(
-                                onKeyEvent: (node, event) {
-                                  if (event is KeyDownEvent &&
-                                      event.logicalKey ==
-                                          LogicalKeyboardKey.enter &&
-                                      !HardwareKeyboard
-                                          .instance
-                                          .isShiftPressed) {
-                                    if (!isSending) onSend();
-                                    return KeyEventResult.handled;
-                                  }
-                                  return KeyEventResult.ignored;
-                                },
-                                child: TextField(
-                                  controller: controller,
-                                  focusNode: focusNode,
-                                  enabled: !isSending,
-                                  minLines: 1,
-                                  maxLines: 5,
-                                  keyboardType: TextInputType.multiline,
-                                  textInputAction: TextInputAction.send,
-                                  onSubmitted: (_) {
-                                    if (!isSending) onSend();
-                                  },
-                                  textCapitalization:
-                                      TextCapitalization.sentences,
-                                  enableInteractiveSelection: true,
-                                  cursorColor: palette.accent,
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 15,
-                                    height: 1.35,
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText: hintText,
-                                    hintMaxLines: 2,
-                                    hintStyle: TextStyle(
-                                      color: palette.textSecondary.withValues(
-                                        alpha: 0.76,
-                                      ),
-                                    ),
-                                    border: InputBorder.none,
-                                    enabledBorder: InputBorder.none,
-                                    focusedBorder: InputBorder.none,
-                                    disabledBorder: InputBorder.none,
-                                    errorBorder: InputBorder.none,
-                                    focusedErrorBorder: InputBorder.none,
-                                    isCollapsed: true,
-                                    contentPadding: EdgeInsets.zero,
+                      child: isMobileComposer
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(3, 4, 3, 12),
+                                  child: inputField,
+                                ),
+                                const SizedBox(height: 7),
+                                Row(
+                                  children: [
+                                    addButton,
+                                    const Spacer(),
+                                    sendButton,
+                                  ],
+                                ),
+                              ],
+                            )
+                          : Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                addButton,
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(3, 9, 3, 11),
+                                    child: inputField,
                                   ),
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                sendButton,
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 2),
-                            child: IconButton.filled(
-                              tooltip: isSending
-                                  ? (english
-                                        ? 'Stop generation'
-                                        : 'Detener generación')
-                                  : isListening
-                                  ? (english
-                                        ? 'Stop voice input'
-                                        : 'Detener micrófono')
-                                  : (english
-                                        ? 'Send message'
-                                        : 'Enviar mensaje'),
-                              style: IconButton.styleFrom(
-                                minimumSize: const Size(44, 44),
-                                fixedSize: const Size(44, 44),
-                                padding: EdgeInsets.zero,
-                                shape: const CircleBorder(),
-                                backgroundColor: isListening
-                                    ? const Color(0xFFE05252)
-                                    : palette.accent,
-                                foregroundColor:
-                                    palette.accent.computeLuminance() > 0.42
-                                    ? const Color(0xFF101820)
-                                    : Colors.white,
-                              ),
-                              onPressed: isSending
-                                  ? onCancel
-                                  : isListening
-                                  ? onMicTap
-                                  : hasComposerContent
-                                  ? onSend
-                                  : onMicTap,
-                              icon: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 180),
-                                transitionBuilder: (child, animation) {
-                                  return ScaleTransition(
-                                    scale: animation,
-                                    child: FadeTransition(
-                                      opacity: animation,
-                                      child: child,
-                                    ),
-                                  );
-                                },
-                                child: Icon(
-                                  isSending || isListening
-                                      ? LucideIcons.square
-                                      : hasComposerContent
-                                      ? LucideIcons.arrowUp
-                                      : LucideIcons.audioLines,
-                                  key: ValueKey((
-                                    isSending,
-                                    isListening,
-                                    hasComposerContent,
-                                  )),
-                                  size: 21,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
                     );
                   },
                 ),

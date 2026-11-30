@@ -13,11 +13,8 @@ import '../../core/models.dart' show AiModeConfig, ChatSession, Project;
 import '../../core/theme_controller.dart';
 import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
-import '../screens/credits_hub_screen.dart';
 import '../screens/projects_screen.dart';
-import '../screens/notification_screen.dart';
 import '../screens/settings_screen.dart';
-import 'package:numination/core/numi_icons.dart';
 import 'numi_loading_animation.dart';
 
 import 'numi_skeleton.dart';
@@ -32,6 +29,7 @@ class AppDrawer extends ConsumerStatefulWidget {
     required this.availableModes,
     required this.onSelectMode,
     required this.onSelectChat,
+    required this.onSearchChats,
     required this.onNewChat,
     required this.onChatDeleted,
     this.desktopSidebar = false,
@@ -44,6 +42,7 @@ class AppDrawer extends ConsumerStatefulWidget {
   final List<AiModeConfig> availableModes;
   final ValueChanged<String> onSelectMode;
   final ValueChanged<ChatSession> onSelectChat;
+  final VoidCallback onSearchChats;
   final VoidCallback onNewChat;
   final ValueChanged<ChatSession> onChatDeleted;
   final bool desktopSidebar;
@@ -54,10 +53,9 @@ class AppDrawer extends ConsumerStatefulWidget {
 
 class _AppDrawerState extends ConsumerState<AppDrawer> {
   bool _isLoading = true;
+  bool _chatsExpanded = true;
   List<ChatSession> _chats = [];
   String? _resolvedAvatarUrl;
-  int? _creditBalance;
-  bool _creditsLoading = true;
 
   @override
   void initState() {
@@ -65,37 +63,6 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     _resolvedAvatarUrl = widget.avatarUrl;
     _loadProfile();
     _loadChats();
-    _loadCredits();
-  }
-
-  Future<void> _loadCredits() async {
-    try {
-      final response = await ApiClient.get('/credits');
-      final data = ApiClient.decode(response);
-      final raw = data is Map ? data['balance'] : null;
-      if (raw is! num || !raw.isFinite || raw < 0) {
-        throw const FormatException('Invalid credits balance');
-      }
-      if (!mounted) return;
-      setState(() {
-        _creditBalance = raw.toInt();
-        _creditsLoading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _creditBalance = null;
-        _creditsLoading = false;
-      });
-    }
-  }
-
-  String _formatCreditBalance(int value) {
-    final separator = AppErrorMessages.isEnglish ? ',' : '.';
-    return value.toString().replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (_) => separator,
-    );
   }
 
   @override
@@ -232,7 +199,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 ),
                 const SizedBox(height: 10),
                 ListTile(
-                  leading: Icon(NumiIcons.pencil, color: palette.textPrimary),
+                  leading: Icon(LucideIcons.pencil, color: palette.textPrimary),
                   title: Text(
                     'Cambiar nombre',
                     style: TextStyle(color: palette.textPrimary),
@@ -240,7 +207,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   onTap: () => Navigator.of(sheetContext).pop('rename'),
                 ),
                 ListTile(
-                  leading: Icon(NumiIcons.folder, color: palette.textPrimary),
+                  leading: Icon(LucideIcons.folder, color: palette.textPrimary),
                   title: Text(
                     'Mover a proyecto',
                     style: TextStyle(color: palette.textPrimary),
@@ -249,7 +216,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 ),
                 ListTile(
                   leading: Icon(
-                    NumiIcons.delete_outline,
+                    LucideIcons.trash2,
                     color: Colors.redAccent,
                   ),
                   title: const Text(
@@ -385,7 +352,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   ),
                 ),
                 ListTile(
-                  leading: Icon(NumiIcons.close, color: palette.textSecondary),
+                  leading: Icon(LucideIcons.x, color: palette.textSecondary),
                   title: Text(
                     'Sin proyecto',
                     style: TextStyle(color: palette.textPrimary),
@@ -394,7 +361,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 ),
                 ...projects.map(
                   (project) => ListTile(
-                    leading: Icon(NumiIcons.folder, color: palette.accent),
+                    leading: Icon(LucideIcons.folder, color: palette.accent),
                     title: Text(
                       project.name,
                       overflow: TextOverflow.ellipsis,
@@ -506,6 +473,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         : 'Usuario';
 
     return Drawer(
+      width: widget.desktopSidebar ? 304 : MediaQuery.sizeOf(context).width,
       backgroundColor: palette.surface,
       child: SafeArea(
         child: Padding(
@@ -514,36 +482,42 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                child: Row(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(width: 4),
-                    Expanded(
+                    if (!widget.desktopSidebar)
+                      IconButton(
+                        tooltip: english ? 'Close panel' : 'Cerrar panel',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: Icon(
+                          LucideIcons.panelLeft,
+                          color: palette.textPrimary,
+                          size: 22,
+                        ),
+                      ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        widget.desktopSidebar ? 4 : 8,
+                        widget.desktopSidebar ? 2 : 12,
+                        4,
+                        12,
+                      ),
                       child: Text(
                         'Numination',
                         style: TextStyle(
                           color: palette.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                          fontFamily: 'serif',
+                          fontSize: widget.desktopSidebar ? 20 : 38,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: -1.2,
                         ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: english ? 'New chat' : 'Nuevo chat',
-                      onPressed: () {
-                        if (!widget.desktopSidebar) Navigator.of(context).pop();
-                        widget.onNewChat();
-                      },
-                      icon: Icon(
-                        LucideIcons.squarePen,
-                        color: palette.textSecondary,
-                        size: 18,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 5),
 
               Material(
                 color: palette.surfaceAlt,
@@ -561,41 +535,56 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: palette.accent.withValues(alpha: 0.13),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            NumiIcons.add,
-                            color: palette.accent,
-                            size: 19,
-                          ),
+                        Icon(
+                          LucideIcons.plus,
+                          color: palette.textPrimary,
+                          size: 23,
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             english ? 'New chat' : 'Nuevo chat',
                             style: TextStyle(
                               color: palette.textPrimary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
                             ),
                           ),
-                        ),
-                        Icon(
-                          LucideIcons.chevronRight,
-                          size: 16,
-                          color: palette.textSecondary,
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
+              _DrawerItem(
+                icon: LucideIcons.search,
+                label: english ? 'Search' : 'Buscar',
+                color: palette.textPrimary,
+                onTap: () {
+                  if (!widget.desktopSidebar) Navigator.of(context).pop();
+                  widget.onSearchChats();
+                },
+              ),
+              _DrawerItem(
+                icon: LucideIcons.folder,
+                label: english ? 'Projects' : 'Proyectos',
+                color: palette.textPrimary,
+                onTap: () {
+                  if (!widget.desktopSidebar) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ProjectsScreen()),
+                  );
+                },
+              ),
+              _DrawerItem(
+                icon: LucideIcons.package,
+                label: context.l10n.artifacts,
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) => ArtifactsScreen(desktopSheet: desktopSheet),
+                ),
+              ),
               _DrawerItem(
                 icon: LucideIcons.code2,
                 label: 'Coder',
@@ -608,15 +597,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 },
               ),
               _DrawerItem(
-                icon: NumiIcons.description_outlined,
-                label: context.l10n.artifacts,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) => ArtifactsScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              _DrawerItem(
-                icon: NumiIcons.power_off_outlined,
+                icon: LucideIcons.plug,
                 label: context.l10n.connectors,
                 color: palette.textPrimary,
                 onTap: () => _openDrawerModule(
@@ -624,84 +605,54 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                       ConnectorsScreen(desktopSheet: desktopSheet),
                 ),
               ),
-              _DrawerItem(
-                icon: NumiIcons.notifications_outlined,
-                label: context.l10n.notifications,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      NotificationScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              _DrawerItem(
-                icon: LucideIcons.creditCard,
-                label: english ? 'Credits' : 'Créditos',
-                color: palette.textPrimary,
-                trailing: _creditsLoading
-                    ? const SizedBox(
-                        width: 15,
-                        height: 15,
-                        child: NumiLoadingAnimation(size: 18),
-                      )
-                    : _creditBalance == null
-                    ? null
-                    : Text(
-                        _formatCreditBalance(_creditBalance!),
-                        style: TextStyle(
-                          color: palette.accent,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      CreditsHubScreen(desktopSheet: desktopSheet),
-                ),
-              ),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Divider(color: palette.border, height: 1),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      english ? 'Chats' : 'Chats',
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Container(
+              Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() => _chatsExpanded = !_chatsExpanded),
+                  child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 4,
+                      vertical: 10,
                     ),
-                    decoration: BoxDecoration(
-                      color: palette.surfaceAlt,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '${_chats.length}',
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.messagesSquare,
+                          size: 19,
+                          color: palette.textPrimary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Chats',
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          _chatsExpanded
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronRight,
+                          size: 20,
+                          color: palette.textPrimary,
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  ModePillDropdown(
-                    modeId: widget.modeId,
-                    availableModes: widget.availableModes,
-                    onSelectMode: widget.onSelectMode,
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 9),
-              Expanded(
+              if (_chatsExpanded) ...[
+                const SizedBox(height: 4),
+                Expanded(
                 child: _isLoading
                     ? Center(
                         child: const NumiSkeleton(
@@ -710,15 +661,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                         ),
                       )
                     : _chats.isEmpty
-                    ? Center(
-                        child: Text(
-                          context.l10n.noResults,
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                      )
+                    ? const SizedBox.shrink()
                     : ListView.separated(
                         padding: const EdgeInsets.only(bottom: 8),
                         itemCount: _chats.length,
@@ -746,8 +689,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                                   children: [
                                     Icon(
                                       chat.mode == 'coder'
-                                          ? NumiIcons.code_rounded
-                                          : NumiIcons.chat_bubble_outline,
+                                          ? LucideIcons.code2
+                                          : LucideIcons.messageCircle,
                                       color: palette.textSecondary,
                                       size: 18,
                                     ),
@@ -778,7 +721,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                           );
                         },
                       ),
-              ),
+                ),
+              ] else
+                const Spacer(),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Divider(color: palette.border, height: 1),
@@ -807,7 +752,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                               : null,
                           child: _resolvedAvatarUrl == null
                               ? Icon(
-                                  NumiIcons.person,
+                                  LucideIcons.userRound,
                                   size: 17,
                                   color: palette.textSecondary,
                                 )
@@ -849,7 +794,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                                 .signOut();
                           },
                           icon: Icon(
-                            NumiIcons.logout,
+                            LucideIcons.logOut,
                             color: palette.textSecondary,
                             size: 17,
                           ),
@@ -968,7 +913,7 @@ class ModePillDropdown extends ConsumerWidget {
             ),
             const SizedBox(width: 6),
             Icon(
-              NumiIcons.keyboard_arrow_down,
+              LucideIcons.chevronDown,
               color: palette.textPrimary,
               size: 18,
             ),
