@@ -132,13 +132,68 @@ jobs:
 
           echo "Android APK and App Bundle signatures verified."
 
+      - name: Prepare flat Android release assets
+        run: |
+          set -euo pipefail
+          mkdir -p build/release-assets
+          cp build/app/outputs/flutter-apk/Numination.apk build/release-assets/Numination.apk
+          cp build/app/outputs/bundle/release/Numination.aab build/release-assets/Numination.aab
+          (
+            cd build/release-assets
+            sha256sum Numination.apk Numination.aab > SHA256SUMS-android.txt
+          )
+
       - name: Upload Android APK and App Bundle
         uses: actions/upload-artifact@v7.0.2
         with:
           name: Numination-Android
-          path: |
-            build/app/outputs/bundle/release/Numination.aab
-            build/app/outputs/flutter-apk/Numination.apk
-            build/SHA256SUMS-android.txt
+          path: build/release-assets/*
           if-no-files-found: error
           retention-days: 30
+
+  publish-release:
+    name: Publish Android release
+    needs: android
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Download Android build artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: Numination-Android
+          path: release-assets
+
+      - name: Verify release files
+        run: |
+          set -euo pipefail
+          cd release-assets
+          test -s Numination.apk
+          test -s Numination.aab
+          test -s SHA256SUMS-android.txt
+          sha256sum -c SHA256SUMS-android.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v1.0.${{ github.run_number }}"
+
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Numination Android $TAG" \
+              --notes "Release Android de Numination. Incluye APK para instalación directa y AAB para Google Play."
+          fi
+
+          gh release upload "$TAG" \
+            release-assets/Numination.apk \
+            release-assets/Numination.aab \
+            release-assets/SHA256SUMS-android.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

@@ -123,7 +123,7 @@ class UpdateService {
   static Future<bool> _enabled() async {
     final prefs = await SharedPreferences.getInstance();
 
-    return prefs.getBool('auto_update_apk') ?? true;
+    return prefs.getBool('auto_update_apk_v2') ?? true;
   }
 
   static Future<bool> _canInstallPackages() async {
