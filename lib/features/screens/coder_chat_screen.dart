@@ -732,7 +732,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
         throw const ApiRequestCancelled();
       }
 
-      final response = await ApiClient.postCancelable('/ai/coder', {
+      final response = await ApiClient.postQueuedCancelable('/ai/coder/queue', {
         'prompt': prompt,
         'projectId': widget.projectId,
         'chatId': _chatId,
@@ -2923,8 +2923,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.sparkles, size: 28, color: palette.accent),
-          const SizedBox(height: 14),
           Text(
             'Conversación con Coder',
             style: TextStyle(

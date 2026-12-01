@@ -48,7 +48,7 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
 
     try {
       // Nunca mandamos chatId: el backend no persiste nada en Chat/Message.
-      final response = await ApiClient.post('/ai/chat', {
+      final response = await ApiClient.postQueued('/ai/chat/queue', {
         'prompt': text,
         'mode': 'chat',
       });

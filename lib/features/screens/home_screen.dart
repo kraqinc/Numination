@@ -1420,7 +1420,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
       _scrollToBottom();
 
-      await for (final event in ApiClient.postSse('/ai/chat/stream', {
+      await for (final event in ApiClient.postQueuedSse('/ai/chat/queue', {
         'prompt': effectivePrompt,
         'mode': _modeId,
         'chatId': chatId,
@@ -2163,19 +2163,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      if (isMobile) ...[
-                                        Container(
-                                          width: 48,
-                                          height: 48,
-                                          decoration: BoxDecoration(
-                                            color: palette.surfaceAlt,
-                                            borderRadius: BorderRadius.circular(17),
-                                            border: Border.all(color: palette.border),
-                                          ),
-                                          child: Icon(LucideIcons.sparkles, color: palette.accent, size: 23),
-                                        ),
-                                        const SizedBox(height: 18),
-                                      ],
                                       Text(
                                         isMobile ? (english ? 'What’s on your mind?' : '¿Qué tienes en mente?') : (english ? 'Ready when you are.' : 'Listo cuando quieras.'),
                                         textAlign: TextAlign.center,

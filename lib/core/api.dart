@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
@@ -100,7 +101,7 @@ class ApiClient {
   static void _invalidateModuleGetCacheForMutation(String path) {
     final normalized = path.split('?').first;
 
-    if (normalized.startsWith('/ai/chat') || normalized == '/ai/coder') {
+    if (normalized.startsWith('/ai/chat') || normalized.startsWith('/ai/coder')) {
       _moduleGetCache.remove('/credits');
       _moduleGetCache.remove('/chats');
     } else if (normalized.startsWith('/projects') ||
@@ -357,6 +358,187 @@ class ApiClient {
       cancelToken: token,
       timeout: timeout,
     );
+  }
+
+  static String _newIdempotencyKey() {
+    final random = Random.secure();
+    return List<int>.generate(16, (_) => random.nextInt(256))
+        .map((value) => value.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  static Future<Map<String, dynamic>> _createQueuedJob(
+    String path,
+    Map<String, dynamic> body,
+    ApiCancelToken? token,
+  ) async {
+    final idempotencyKey = _newIdempotencyKey();
+    final response = await _send(
+      (client) => client.post(
+        _uri(path),
+        headers: <String, String>{
+          ..._headers,
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: jsonEncode(body),
+      ),
+      // Repetir con la misma clave no crea otro trabajo si se pierde
+      // la respuesta HTTP de aceptación.
+      retryable: true,
+      cancelToken: token,
+      timeout: const Duration(seconds: 35),
+    );
+
+    final decoded = decode(response);
+    if (decoded is! Map) {
+      throw ApiException(502, AppErrorMessages.invalidResponse);
+    }
+
+    final accepted = Map<String, dynamic>.from(decoded);
+    final jobId = accepted['jobId']?.toString() ?? '';
+    if (response.statusCode != 202 || jobId.isEmpty) {
+      throw ApiException(502, AppErrorMessages.invalidResponse);
+    }
+    return accepted;
+  }
+
+  static Future<Map<String, dynamic>> _waitForQueuedJob(
+    String jobId,
+    ApiCancelToken? token, {
+    Duration maxWait = const Duration(minutes: 10),
+    int initialPollMs = 1500,
+  }) async {
+    final deadline = DateTime.now().add(maxWait);
+    final pollDelay = Duration(
+      milliseconds: initialPollMs.clamp(750, 5000).toInt(),
+    );
+
+    while (DateTime.now().isBefore(deadline)) {
+      if (token?.isCancelled ?? false) {
+        throw const ApiRequestCancelled();
+      }
+
+      await Future<void>.delayed(pollDelay);
+      if (token?.isCancelled ?? false) {
+        throw const ApiRequestCancelled();
+      }
+
+      final response = await _send(
+        (client) => client.get(
+          _uri('/ai/jobs/${Uri.encodeComponent(jobId)}'),
+          headers: _headers,
+        ),
+        retryable: true,
+        cancelToken: token,
+        timeout: const Duration(seconds: 20),
+      );
+      final decoded = decode(response);
+      if (decoded is! Map) {
+        throw ApiException(502, AppErrorMessages.invalidResponse);
+      }
+
+      final snapshot = Map<String, dynamic>.from(decoded);
+      final status = snapshot['status']?.toString();
+
+      if (status == 'completed') {
+        final result = snapshot['result'];
+        if (result is! Map) {
+          throw ApiException(502, AppErrorMessages.invalidResponse);
+        }
+        return Map<String, dynamic>.from(result);
+      }
+
+      if (status == 'failed' || status == 'cancelled') {
+        final failure = snapshot['error'];
+        final details = failure is Map
+            ? Map<String, dynamic>.from(failure)
+            : <String, dynamic>{};
+        throw ApiException(
+          503,
+          AppErrorMessages.fromServer(
+            statusCode: 503,
+            rawMessage: details['message']?.toString(),
+            code: details['code']?.toString(),
+          ),
+        );
+      }
+
+      if (status != 'queued' && status != 'processing') {
+        throw ApiException(502, AppErrorMessages.invalidResponse);
+      }
+    }
+
+    throw const ApiException(
+      504,
+      'El trabajo sigue en cola. No vuelvas a enviarlo inmediatamente: puede continuar ejecutándose.',
+    );
+  }
+
+  static Future<http.Response> _postQueued(
+    String path,
+    Map<String, dynamic> body, {
+    ApiCancelToken? token,
+    Duration maxWait = const Duration(minutes: 10),
+  }) async {
+    _invalidateModuleGetCacheForMutation(path);
+    final accepted = await _createQueuedJob(path, body, token);
+    final jobId = accepted['jobId']!.toString();
+    final pollAfterMs = (accepted['pollAfterMs'] as num?)?.toInt() ?? 1500;
+    final result = await _waitForQueuedJob(
+      jobId,
+      token,
+      maxWait: maxWait,
+      initialPollMs: pollAfterMs,
+    );
+
+    return http.Response(
+      jsonEncode(result),
+      200,
+      headers: const <String, String>{'content-type': 'application/json'},
+    );
+  }
+
+  /// Encola una solicitud y espera el resultado durable desde /ai/jobs/:id.
+  static Future<http.Response> postQueued(
+    String path,
+    Map<String, dynamic> body, {
+    Duration maxWait = const Duration(minutes: 10),
+  }) {
+    return _postQueued(path, body, maxWait: maxWait);
+  }
+
+  /// Igual que postQueued, con cancelación del seguimiento desde la pantalla.
+  /// Detener el polling no cancela un trabajo que el worker ya esté ejecutando.
+  static Future<http.Response> postQueuedCancelable(
+    String path,
+    Map<String, dynamic> body,
+    ApiCancelToken token, {
+    Duration maxWait = const Duration(minutes: 10),
+  }) {
+    return _postQueued(path, body, token: token, maxWait: maxWait);
+  }
+
+  /// Conserva el contrato de eventos de Chat: status y un evento done final.
+  static Stream<Map<String, dynamic>> postQueuedSse(
+    String path,
+    Map<String, dynamic> body,
+    ApiCancelToken token, {
+    Duration maxWait = const Duration(minutes: 10),
+  }) async* {
+    _invalidateModuleGetCacheForMutation(path);
+    final accepted = await _createQueuedJob(path, body, token);
+    yield {
+      'event': 'status',
+      'data': <String, dynamic>{'stage': 'queued'},
+    };
+
+    final result = await _waitForQueuedJob(
+      accepted['jobId']!.toString(),
+      token,
+      maxWait: maxWait,
+      initialPollMs: (accepted['pollAfterMs'] as num?)?.toInt() ?? 1500,
+    );
+    yield {'event': 'done', 'data': result};
   }
 
   /// POST que consume Server-Sent Events para renderizar las respuestas sin esperar al JSON completo.
