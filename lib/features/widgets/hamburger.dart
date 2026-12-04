@@ -13,6 +13,7 @@ import '../../core/models.dart' show AiModeConfig, ChatSession, Project;
 import '../../core/theme_controller.dart';
 import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
+import '../screens/custom_strings.dart';
 import '../screens/projects_screen.dart';
 import '../screens/settings_screen.dart';
 import 'numi_loading_animation.dart';
@@ -56,6 +57,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   bool _chatsExpanded = true;
   List<ChatSession> _chats = [];
   String? _resolvedAvatarUrl;
+  String? _resolvedDisplayName;
 
   @override
   void initState() {
@@ -129,6 +131,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
 
   Future<void> _loadProfile() async {
     String? avatarUrl;
+    String? displayName;
 
     try {
       final response = await ApiClient.get('/auth/me');
@@ -137,6 +140,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
 
       if (user is Map) {
         avatarUrl = user['avatarUrl']?.toString();
+        displayName = user['displayName']?.toString();
       }
     } catch (_) {}
 
@@ -147,11 +151,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         metadata['avatarUrl']?.toString() ?? metadata['avatar_url']?.toString();
 
     avatarUrl ??= widget.avatarUrl;
+    displayName ??= metadata['full_name']?.toString();
+    displayName ??= metadata['name']?.toString();
+    if (displayName != null && displayName.trim().isEmpty) displayName = null;
 
     if (!mounted) return;
 
     setState(() {
       _resolvedAvatarUrl = avatarUrl;
+      _resolvedDisplayName = displayName;
     });
   }
 
@@ -215,10 +223,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                   onTap: () => Navigator.of(sheetContext).pop('move'),
                 ),
                 ListTile(
-                  leading: Icon(
-                    LucideIcons.trash2,
-                    color: Colors.redAccent,
-                  ),
+                  leading: Icon(LucideIcons.trash2, color: Colors.redAccent),
                   title: const Text(
                     'Eliminar',
                     style: TextStyle(color: Colors.redAccent),
@@ -468,9 +473,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   Widget build(BuildContext context) {
     final palette = ref.watch(appPaletteProvider);
     final english = AppErrorMessages.isEnglish;
-    final username = widget.email.isNotEmpty
-        ? widget.email.split('@').first
-        : 'Usuario';
+    final username = _resolvedDisplayName?.trim().isNotEmpty == true
+        ? _resolvedDisplayName!.trim()
+        : (english ? 'Your account' : 'Tu cuenta');
 
     return Drawer(
       width: widget.desktopSidebar ? 304 : MediaQuery.sizeOf(context).width,
@@ -546,8 +551,8 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                             english ? 'New chat' : 'Nuevo chat',
                             style: TextStyle(
                               color: palette.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
@@ -642,158 +647,168 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
               if (_chatsExpanded) ...[
                 const SizedBox(height: 4),
                 Expanded(
-                child: _isLoading
-                    ? Center(
-                        child: const NumiSkeleton(
-                          kind: NumiSkeletonKind.homeHistory,
-                          dense: true,
-                        ),
-                      )
-                    : _chats.isEmpty
-                    ? const SizedBox.shrink()
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        itemCount: _chats.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 4),
-                        itemBuilder: (context, index) {
-                          final chat = _chats[index];
-                          return Material(
-                            color: palette.surfaceAlt.withValues(alpha: 0.48),
-                            borderRadius: BorderRadius.circular(12),
-                            child: InkWell(
+                  child: _isLoading
+                      ? Center(
+                          child: const NumiSkeleton(
+                            kind: NumiSkeletonKind.homeHistory,
+                            dense: true,
+                          ),
+                        )
+                      : _chats.isEmpty
+                      ? const SizedBox.shrink()
+                      : ListView.separated(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          itemCount: _chats.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 4),
+                          itemBuilder: (context, index) {
+                            final chat = _chats[index];
+                            return Material(
+                              color: palette.surfaceAlt.withValues(alpha: 0.48),
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () {
-                                if (!widget.desktopSidebar) {
-                                  Navigator.of(context).pop();
-                                }
-                                widget.onSelectChat(chat);
-                              },
-                              onLongPress: () => _showChatActions(chat),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 10,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      chat.mode == 'coder'
-                                          ? LucideIcons.code2
-                                          : LucideIcons.messageCircle,
-                                      color: palette.textSecondary,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        chat.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: palette.textPrimary,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  if (!widget.desktopSidebar) {
+                                    Navigator.of(context).pop();
+                                  }
+                                  widget.onSelectChat(chat);
+                                },
+                                onLongPress: () => _showChatActions(chat),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 10,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        chat.mode == 'coder'
+                                            ? LucideIcons.code2
+                                            : LucideIcons.messageCircle,
+                                        color: palette.textSecondary,
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          chat.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: palette.textPrimary,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    Icon(
-                                      LucideIcons.chevronRight,
-                                      size: 15,
-                                      color: palette.textSecondary.withValues(
-                                        alpha: 0.7,
+                                      Icon(
+                                        LucideIcons.chevronRight,
+                                        size: 15,
+                                        color: palette.textSecondary.withValues(
+                                          alpha: 0.7,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
+                            );
+                          },
+                        ),
                 ),
               ] else
                 const Spacer(),
-              if (widget.desktopSidebar) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Divider(color: palette.border, height: 1),
-              ),
-              Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
+              ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Divider(color: palette.border, height: 1),
+                ),
+                Material(
+                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => _openDrawerModule(
-                    (desktopSheet) =>
-                        SettingsScreen(desktopSheet: desktopSheet),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 7,
-                    ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          radius: 17,
-                          backgroundColor: palette.surfaceAlt,
-                          backgroundImage: _resolvedAvatarUrl != null
-                              ? NetworkImage(_resolvedAvatarUrl!)
-                              : null,
-                          child: _resolvedAvatarUrl == null
-                              ? Icon(
-                                  LucideIcons.userRound,
-                                  size: 17,
-                                  color: palette.textSecondary,
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                username,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: palette.textPrimary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (widget.email.isNotEmpty)
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () =>
+                        _openDrawerModule((_) => const CustomStringsScreen()),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 17,
+                            backgroundColor: palette.surfaceAlt,
+                            backgroundImage: _resolvedAvatarUrl != null
+                                ? NetworkImage(_resolvedAvatarUrl!)
+                                : null,
+                            child: _resolvedAvatarUrl == null
+                                ? Icon(
+                                    LucideIcons.userRound,
+                                    size: 17,
+                                    color: palette.textSecondary,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                                 Text(
-                                  widget.email,
+                                  username,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: palette.textSecondary,
-                                    fontSize: 10,
+                                    color: palette.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                            ],
+                                if (widget.email.isNotEmpty)
+                                  Text(
+                                    widget.email,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textSecondary,
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: english ? 'Sign out' : 'Cerrar sesión',
-                          onPressed: () async {
-                            await ref
-                                .read(authControllerProvider.notifier)
-                                .signOut();
-                          },
-                          icon: Icon(
-                            LucideIcons.logOut,
-                            color: palette.textSecondary,
-                            size: 17,
+                          IconButton(
+                            tooltip: english ? 'Settings' : 'Ajustes',
+                            onPressed: () => _openDrawerModule(
+                              (desktopSheet) =>
+                                  SettingsScreen(desktopSheet: desktopSheet),
+                            ),
+                            icon: Icon(
+                              LucideIcons.settings2,
+                              color: palette.textSecondary,
+                              size: 17,
+                            ),
                           ),
-                        ),
-                      ],
+                          IconButton(
+                            tooltip: english ? 'Sign out' : 'Cerrar sesión',
+                            onPressed: () async {
+                              await ref
+                                  .read(authControllerProvider.notifier)
+                                  .signOut();
+                            },
+                            icon: Icon(
+                              LucideIcons.logOut,
+                              color: palette.textSecondary,
+                              size: 17,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
               ],
             ],
           ),
@@ -903,11 +918,7 @@ class ModePillDropdown extends ConsumerWidget {
               style: TextStyle(color: palette.textPrimary, fontSize: 15),
             ),
             const SizedBox(width: 6),
-            Icon(
-              LucideIcons.chevronDown,
-              color: palette.textPrimary,
-              size: 18,
-            ),
+            Icon(LucideIcons.chevronDown, color: palette.textPrimary, size: 18),
           ],
         ),
       ),

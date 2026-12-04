@@ -10,8 +10,9 @@ import 'error_messages.dart';
 class ApiException implements Exception {
   final int statusCode;
   final String message;
+  final String? code;
 
-  const ApiException(this.statusCode, this.message);
+  const ApiException(this.statusCode, this.message, {this.code});
 
   @override
   String toString() => message;
@@ -75,8 +76,7 @@ class ApiClient {
 
   static void setTimezone(String? timezone) {
     final normalized = timezone?.trim();
-    _timezone =
-        normalized == null || normalized.isEmpty ? null : normalized;
+    _timezone = normalized == null || normalized.isEmpty ? null : normalized;
     _clearModuleGetCache();
   }
 
@@ -101,7 +101,8 @@ class ApiClient {
   static void _invalidateModuleGetCacheForMutation(String path) {
     final normalized = path.split('?').first;
 
-    if (normalized.startsWith('/ai/chat') || normalized.startsWith('/ai/coder')) {
+    if (normalized.startsWith('/ai/chat') ||
+        normalized.startsWith('/ai/coder')) {
       _moduleGetCache.remove('/credits');
       _moduleGetCache.remove('/chats');
     } else if (normalized.startsWith('/projects') ||
@@ -362,9 +363,10 @@ class ApiClient {
 
   static String _newIdempotencyKey() {
     final random = Random.secure();
-    return List<int>.generate(16, (_) => random.nextInt(256))
-        .map((value) => value.toRadixString(16).padLeft(2, '0'))
-        .join();
+    return List<int>.generate(
+      16,
+      (_) => random.nextInt(256),
+    ).map((value) => value.toRadixString(16).padLeft(2, '0')).join();
   }
 
   static Future<Map<String, dynamic>> _createQueuedJob(
@@ -733,6 +735,7 @@ class ApiClient {
           rawMessage: rawMessage,
           code: code,
         ),
+        code: code,
       );
     }
 
