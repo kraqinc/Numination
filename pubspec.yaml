@@ -45,6 +45,10 @@ dependencies:
   lucide_flutter: ^1.47.0
   app_links: ^7.2.2
   auto_updater: ^1.0.0
+  speech_to_text_linux: ^0.0.1
+  flutter_tts: ^4.2.5
+  flutter_edge_tts: ^0.0.3
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:

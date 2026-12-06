@@ -458,7 +458,12 @@ class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
       child: Scaffold(
         backgroundColor: palette.background,
         appBar: AppBar(
-          backgroundColor: palette.background,
+          toolbarHeight: widget.embedded ? 42 : kToolbarHeight,
+          elevation: 0,
+          backgroundColor: widget.embedded
+              ? palette.surface
+              : palette.background,
+          surfaceTintColor: Colors.transparent,
           leading: widget.embedded
               ? null
               : IconButton(
@@ -468,19 +473,25 @@ class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
                 ),
           titleSpacing: 0,
           title: widget.embedded
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
+              ? Row(
                   children: [
-                    const Text(
-                      'Editor',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    Icon(
+                      LucideIcons.fileCode2,
+                      size: 15,
+                      color: palette.textSecondary,
                     ),
-                    Text(
-                      widget.file.path,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10, color: palette.textSecondary),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        widget.file.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
                   ],
                 )
@@ -491,13 +502,19 @@ class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
                       widget.file.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     Text(
                       widget.file.path,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10, color: palette.textSecondary),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: palette.textSecondary,
+                      ),
                     ),
                   ],
                 ),
