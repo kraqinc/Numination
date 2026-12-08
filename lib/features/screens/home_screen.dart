@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ai_modes_controller.dart';
 import '../../core/api.dart';
+import '../../core/connector_mentions.dart';
 import '../../core/auth_controller.dart';
 import '../../core/error_messages.dart';
 import '../../core/l10n_extensions.dart';
@@ -703,8 +704,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final safeCursor = cursor < 0 || cursor > value.text.length
         ? value.text.length
         : cursor;
-    final beforeCursor = value.text.substring(0, safeCursor);
-    final match = RegExp(r'(^|\s)@([A-Za-z0-9_-]*)$').firstMatch(beforeCursor);
+    final match = ConnectorMentionParser.activeAtCursor(value.text, safeCursor);
 
     if (match == null) {
       if (_showMentionSuggestions) {
@@ -716,7 +716,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       return;
     }
 
-    final query = match.group(2) ?? '';
+    final query = match.query;
     if (!_showMentionSuggestions || _mentionQuery != query.toLowerCase()) {
       setState(() {
         _showMentionSuggestions = true;
@@ -759,13 +759,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           (decoded['providers'] as List? ?? const [])
               .whereType<Map>()
               .map((row) => Map<String, dynamic>.from(row))
-              .where((row) => row['connected'] == true)
               .where(
                 (row) => const {
                   'google',
                   'microsoft',
                   'github',
                   'notion',
+                  'figma',
+                  'vercel',
+                  'supabase',
+                  'linear',
                 }.contains(row['id']?.toString().toLowerCase()),
               )
               .toList()
@@ -775,6 +778,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 'microsoft': 1,
                 'github': 2,
                 'notion': 3,
+                'figma': 4,
+                'vercel': 5,
+                'supabase': 6,
+                'linear': 7,
               };
               return (order[a['id']] ?? 99).compareTo(order[b['id']] ?? 99);
             });
@@ -811,13 +818,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             value.selection.baseOffset > text.length
         ? text.length
         : value.selection.baseOffset;
-    final beforeCursor = text.substring(0, cursor);
-    final match = RegExp(r'(^|\s)@([A-Za-z0-9_-]*)$').firstMatch(beforeCursor);
-    final start = match == null
-        ? cursor
-        : match.start + (match.group(1)?.length ?? 0);
+    final match = ConnectorMentionParser.activeAtCursor(text, cursor);
+    final start = match?.start ?? cursor;
+    final end = match?.end ?? cursor;
     final token = '@$provider ';
-    final nextText = text.substring(0, start) + token + text.substring(cursor);
+    final nextText = text.substring(0, start) + token + text.substring(end);
     _messageController.value = TextEditingValue(
       text: nextText,
       selection: TextSelection.collapsed(offset: start + token.length),
@@ -3503,9 +3508,12 @@ class _BottomInputBar extends ConsumerWidget {
                                 row['id']?.toString().toLowerCase() ?? '';
                             final label =
                                 row['label']?.toString().toLowerCase() ?? id;
+                            final aliasMatches =
+                                id == 'supabase' && connectorQuery == 'supabse';
                             return connectorQuery.isEmpty ||
                                 id.contains(connectorQuery) ||
-                                label.contains(connectorQuery);
+                                label.contains(connectorQuery) ||
+                                aliasMatches;
                           })
                           .take(4)
                           .toList();
@@ -3626,11 +3634,13 @@ class _BottomInputBar extends ConsumerWidget {
                                 ),
                               ),
                               subtitle: Text(
-                                (filtered[i]['accountEmail']
-                                            ?.toString()
-                                            .trim()
-                                            .isNotEmpty ??
-                                        false)
+                                filtered[i]['connected'] != true
+                                    ? 'No conectado · toca para ver opciones'
+                                    : (filtered[i]['accountEmail']
+                                              ?.toString()
+                                              .trim()
+                                              .isNotEmpty ??
+                                          false)
                                     ? filtered[i]['accountEmail'].toString()
                                     : (filtered[i]['label']?.toString() ?? ''),
                                 maxLines: 1,

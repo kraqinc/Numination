@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as supabase;
 
@@ -19,6 +20,55 @@ class AuthUnauthenticated extends AuthState {
 
 class AuthPasswordRecovery extends AuthState {
   const AuthPasswordRecovery();
+}
+
+class AccountSuspension {
+  const AccountSuspension({
+    required this.reason,
+    required this.startedAt,
+    required this.permanent,
+    required this.serverClockOffset,
+    this.durationSeconds,
+    this.expiresAt,
+  });
+
+  final String reason;
+  final DateTime startedAt;
+  final bool permanent;
+  final Duration serverClockOffset;
+  final int? durationSeconds;
+  final DateTime? expiresAt;
+  DateTime serverNow() => DateTime.now().add(serverClockOffset);
+
+  factory AccountSuspension.fromJson(Map<String, dynamic> json) {
+    final deviceNow = DateTime.now();
+    final serverTime = DateTime.tryParse(
+      json['serverTime']?.toString() ?? '',
+    )?.toLocal();
+    return AccountSuspension(
+      reason: json['reason']?.toString().trim().isNotEmpty == true
+          ? json['reason'].toString()
+          : 'No se indicó un motivo.',
+      startedAt:
+          DateTime.tryParse(json['startedAt']?.toString() ?? '')?.toLocal() ??
+          deviceNow,
+      permanent: json['permanent'] == true,
+      serverClockOffset: serverTime?.difference(deviceNow) ?? Duration.zero,
+      durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
+      expiresAt: DateTime.tryParse(
+        json['expiresAt']?.toString() ?? '',
+      )?.toLocal(),
+    );
+  }
+}
+
+class AuthAccountSuspended extends AuthState {
+  const AuthAccountSuspended(this.suspension);
+  final AccountSuspension suspension;
+}
+
+class AuthVerificationUnavailable extends AuthState {
+  const AuthVerificationUnavailable();
 }
 
 class AuthAuthenticated extends AuthState {
@@ -51,7 +101,7 @@ class AuthAuthenticated extends AuthState {
   }
 }
 
-class AuthController extends Notifier<AuthState> {
+class AuthController extends Notifier<AuthState> with WidgetsBindingObserver {
   static bool _passwordRecoveryLinkPending = false;
 
   static void markPasswordRecoveryLink() {
@@ -66,8 +116,11 @@ class AuthController extends Notifier<AuthState> {
   AuthState build() {
     final client = supabase.Supabase.instance.client;
 
+    WidgetsBinding.instance.addObserver(this);
+
     ref.onDispose(() {
       _sub?.cancel();
+      WidgetsBinding.instance.removeObserver(this);
     });
 
     _sub = client.auth.onAuthStateChange.listen(
@@ -118,7 +171,7 @@ class AuthController extends Notifier<AuthState> {
 
         if (session != null) {
           ApiClient.setToken(session.accessToken);
-          state = AuthAuthenticated.fromUser(session.user);
+          state = const AuthVerificationUnavailable();
         }
       },
     );
@@ -164,12 +217,6 @@ class AuthController extends Notifier<AuthState> {
     bool isCurrentRequest() =>
         generation == _syncGeneration && client.auth.currentUser?.id == user.id;
 
-    void metadataFallback() {
-      if (isCurrentRequest()) {
-        state = AuthAuthenticated.fromUser(user);
-      }
-    }
-
     try {
       final response = await ApiClient.get(
         '/auth/me',
@@ -178,18 +225,26 @@ class AuthController extends Notifier<AuthState> {
       final data = ApiClient.decode(response);
 
       if (data is! Map<String, dynamic>) {
-        metadataFallback();
+        if (isCurrentRequest()) state = const AuthVerificationUnavailable();
         return;
       }
 
       final serverUser = data['user'];
 
       if (serverUser is! Map<String, dynamic>) {
-        metadataFallback();
+        if (isCurrentRequest()) state = const AuthVerificationUnavailable();
         return;
       }
 
       if (!isCurrentRequest()) return;
+
+      final suspension = serverUser['suspension'];
+      if (suspension is Map && suspension['active'] == true) {
+        state = AuthAccountSuspended(
+          AccountSuspension.fromJson(Map<String, dynamic>.from(suspension)),
+        );
+        return;
+      }
 
       state = AuthAuthenticated(
         userId: user.id,
@@ -214,10 +269,10 @@ class AuthController extends Notifier<AuthState> {
               user.emailConfirmedAt != null,
         );
       } else {
-        metadataFallback();
+        if (isCurrentRequest()) state = const AuthVerificationUnavailable();
       }
     } catch (_) {
-      metadataFallback();
+      if (isCurrentRequest()) state = const AuthVerificationUnavailable();
     }
   }
 
@@ -231,6 +286,11 @@ class AuthController extends Notifier<AuthState> {
       return;
     }
 
+    if (_passwordRecoveryActive) {
+      state = const AuthPasswordRecovery();
+      return;
+    }
+
     ApiClient.setToken(session.accessToken);
     state = const AuthInitial();
     await _syncWithBackend(session.user);
@@ -241,6 +301,13 @@ class AuthController extends Notifier<AuthState> {
     _passwordRecoveryLinkPending = false;
     ApiClient.setToken(null);
     await supabase.Supabase.instance.client.auth.signOut();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(refresh());
+    }
   }
 }
 

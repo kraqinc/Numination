@@ -73,6 +73,11 @@ class ApiClient {
 
   static String? _token;
   static String? _timezone;
+  static Future<void> Function()? _accountSuspensionHandler;
+
+  static void setAccountSuspensionHandler(Future<void> Function()? handler) {
+    _accountSuspensionHandler = handler;
+  }
 
   static void setTimezone(String? timezone) {
     final normalized = timezone?.trim();
@@ -83,7 +88,6 @@ class ApiClient {
   static const Duration _moduleGetCacheTtl = Duration(seconds: 30);
 
   static const Set<String> _moduleGetCacheablePaths = <String>{
-    '/auth/me',
     '/credits',
     '/modes',
     '/projects',
@@ -728,6 +732,10 @@ class ApiClient {
           ? '${data['error'] ?? data['message'] ?? ''}'
           : '';
       final code = data is Map ? data['code']?.toString() : null;
+      if (code == 'ACCOUNT_SUSPENDED') {
+        final handler = _accountSuspensionHandler;
+        if (handler != null) unawaited(handler());
+      }
       throw ApiException(
         response.statusCode,
         AppErrorMessages.fromServer(

@@ -10,6 +10,7 @@ import 'core/i18n.dart';
 import 'core/theme_controller.dart';
 import 'core/theme.dart';
 import 'features/screens/auth_screen.dart';
+import 'features/screens/account_suspended_screen.dart';
 import 'features/screens/home_screen.dart';
 import 'features/screens/reset_password_screen.dart';
 import 'l10n/gen/app_localizations.dart';
@@ -23,6 +24,9 @@ class NuminationApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ApiClient.setAccountSuspensionHandler(
+      () => ref.read(authControllerProvider.notifier).refresh(),
+    );
     final AuthState auth = ref.watch(authControllerProvider);
     final palette = ref.watch(appPaletteProvider);
 
@@ -71,6 +75,10 @@ class NuminationApp extends ConsumerWidget {
       },
       home: switch (auth) {
         AuthPasswordRecovery() => const ResetPasswordScreen(),
+        AuthAccountSuspended(:final suspension) => AccountSuspendedScreen(
+          suspension: suspension,
+        ),
+        AuthVerificationUnavailable() => const _VerificationUnavailableScreen(),
         AuthAuthenticated(:final bannedUnderage, :final ageConfirmed) =>
           bannedUnderage || !ageConfirmed
               ? const ConfirmAgeScreen()
@@ -80,6 +88,39 @@ class NuminationApp extends ConsumerWidget {
       },
     );
   }
+}
+
+class _VerificationUnavailableScreen extends ConsumerWidget {
+  const _VerificationUnavailableScreen();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.wifi_off, size: 42),
+            const SizedBox(height: 16),
+            const Text(
+              'No se pudo verificar tu cuenta',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            const Text('Comprueba tu conexión e inténtalo de nuevo.'),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () =>
+                  ref.read(authControllerProvider.notifier).refresh(),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _SplashScreen extends StatelessWidget {
