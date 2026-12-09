@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_smooth_markdown/flutter_smooth_markdown.dart';
+import 'package:flutter_highlight/flutter_highlight.dart';
+import 'package:flutter_highlight/themes/atom-one-dark.dart';
+import 'package:flutter_highlight/themes/atom-one-light.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:simple_icons/simple_icons.dart';
 
@@ -73,6 +76,8 @@ class _ResponseContent extends StatelessWidget {
     final textBuffer = StringBuffer();
 
     String? codeLanguage;
+    String? codeFence;
+    var codeFenceLength = 0;
     StringBuffer? codeBuffer;
 
     void flushText() {
@@ -84,7 +89,7 @@ class _ResponseContent extends StatelessWidget {
     }
 
     for (final line in lines) {
-      final fence = RegExp(r'^\s*(```+|~~~+)\s*(.*?)\s*$').firstMatch(line);
+      final fence = RegExp(r'^\s*(`{3,}|~{3,})\s*(.*?)\s*$').firstMatch(line);
 
       if (fence != null) {
         final marker = fence.group(1)!;
@@ -93,8 +98,12 @@ class _ResponseContent extends StatelessWidget {
         if (codeBuffer == null) {
           flushText();
           codeLanguage = language;
+          codeFence = marker[0];
+          codeFenceLength = marker.length;
           codeBuffer = StringBuffer();
-        } else if (marker[0] == (codeLanguage == null ? '`' : marker[0])) {
+        } else if (marker[0] == codeFence &&
+            marker.length >= codeFenceLength &&
+            language.isEmpty) {
           parts.add(
             _CodePart(
               language: codeLanguage ?? '',
@@ -103,6 +112,8 @@ class _ResponseContent extends StatelessWidget {
           );
           codeBuffer = null;
           codeLanguage = null;
+          codeFence = null;
+          codeFenceLength = 0;
         } else {
           codeBuffer.writeln(line);
         }
@@ -211,7 +222,31 @@ class _MarkdownContent extends StatelessWidget {
         horizontal: 14,
         vertical: 12,
       ),
+      codeBlockDecoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.border),
+      ),
+      blockquoteDecoration: BoxDecoration(
+        color: palette.surfaceAlt.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(left: BorderSide(color: palette.accent, width: 3)),
+      ),
+      blockquotePadding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 10,
+      ),
       blockSpacing: 14,
+    );
+    const markdownConfig = MarkdownConfig(
+      enableHtml: false,
+      enableCodeHighlight: true,
+      enableTables: true,
+      enableTaskLists: true,
+      enableStrikethrough: true,
+      enableAutoLinks: true,
+      enableEmoji: false,
+      enableLatex: true,
     );
 
     final pieces = _splitTables(text);
@@ -236,6 +271,7 @@ class _MarkdownContent extends StatelessWidget {
               child: SmoothMarkdown(
                 data: pieces[i].markdown!,
                 styleSheet: sheet,
+                config: markdownConfig,
                 selectable: true,
                 onTapLink: _openLink,
               ),
@@ -317,6 +353,7 @@ class _MarkdownContent extends StatelessWidget {
 
     final cells = <String>[];
     final cell = StringBuffer();
+    var inlineCodeTicks = 0;
 
     for (var i = 0; i < value.length; i++) {
       final character = value[i];
@@ -324,7 +361,18 @@ class _MarkdownContent extends StatelessWidget {
       if (character == '\\' && i + 1 < value.length && value[i + 1] == '|') {
         cell.write('|');
         i++;
-      } else if (character == '|') {
+      } else if (character == '`') {
+        var end = i + 1;
+        while (end < value.length && value[end] == '`') {
+          end++;
+        }
+        final tickCount = end - i;
+        if (inlineCodeTicks == 0 || inlineCodeTicks == tickCount) {
+          inlineCodeTicks = inlineCodeTicks == 0 ? tickCount : 0;
+        }
+        cell.write(value.substring(i, end));
+        i = end - 1;
+      } else if (character == '|' && inlineCodeTicks == 0) {
         cells.add(cell.toString().trim());
         cell.clear();
       } else {
@@ -481,6 +529,7 @@ class _HorizontalMarkdownTableState extends State<_HorizontalMarkdownTable> {
             : SmoothMarkdown(
                 data: value,
                 styleSheet: sheet,
+                config: const MarkdownConfig(enableLatex: true),
                 selectable: true,
                 onTapLink: widget.onTapLink,
               ),
@@ -571,6 +620,10 @@ class _CodeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final codeBackground = isDark
+        ? const Color(0xFF171A20)
+        : const Color(0xFFF6F7F9);
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
@@ -627,21 +680,51 @@ class _CodeBlock extends StatelessWidget {
               ],
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.all(14),
-            child: SelectableText(
-              code,
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 13,
-                height: 1.55,
-                fontFamily: 'monospace',
+          Container(
+            color: codeBackground,
+            child: Scrollbar(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SelectionArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: HighlightView(
+                      code,
+                      language: _highlightLanguage(language),
+                      theme: isDark ? atomOneDarkTheme : atomOneLightTheme,
+                      textStyle: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 13,
+                        height: 1.55,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  String? _highlightLanguage(String value) {
+    final language = value.toLowerCase().trim();
+    return switch (language) {
+      'js' => 'javascript',
+      'ts' => 'typescript',
+      'py' => 'python',
+      'sh' || 'shell' || 'terminal' => 'bash',
+      'yml' => 'yaml',
+      'md' => 'markdown',
+      'kt' => 'kotlin',
+      'rs' => 'rust',
+      'rb' => 'ruby',
+      'c++' => 'cpp',
+      'c#' => 'cs',
+      '' => null,
+      _ => language,
+    };
   }
 }

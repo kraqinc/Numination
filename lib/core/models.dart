@@ -316,12 +316,14 @@ class ChatMessageDto {
   final String role;
   final String content;
   final String createdAt;
+  final List<Map<String, dynamic>> sources;
   const ChatMessageDto({
     required this.id,
     required this.chatId,
     required this.role,
     required this.content,
     required this.createdAt,
+    this.sources = const [],
   });
   factory ChatMessageDto.fromJson(Map<String, dynamic> json) => ChatMessageDto(
     id: '${json['id'] ?? ''}',
@@ -329,6 +331,12 @@ class ChatMessageDto {
     role: '${json['role'] ?? 'user'}',
     content: '${json['content'] ?? ''}',
     createdAt: '${json['createdAt'] ?? ''}',
+    sources: json['sources'] is List
+        ? (json['sources'] as List)
+              .whereType<Map>()
+              .map((source) => Map<String, dynamic>.from(source))
+              .toList(growable: false)
+        : const [],
   );
 }
 

@@ -13,13 +13,14 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../core/theme.dart';
 import '../../core/theme_controller.dart';
 
-enum _VoicePhase { connecting, listening, processing, speaking, error }
+enum _VoicePhase { connecting, ready, listening, processing, speaking, error }
 
 class NumiVoiceScreen extends ConsumerStatefulWidget {
   const NumiVoiceScreen({
     super.key,
     required this.speech,
     required this.speechAvailable,
+    this.onInitializeSpeech,
     required this.localeId,
     required this.onSendPrompt,
     required this.onCancelResponse,
@@ -28,6 +29,7 @@ class NumiVoiceScreen extends ConsumerStatefulWidget {
 
   final stt.SpeechToText speech;
   final bool speechAvailable;
+  final Future<bool> Function()? onInitializeSpeech;
   final String localeId;
   final Future<String?> Function(String prompt) onSendPrompt;
   final VoidCallback onCancelResponse;
@@ -44,7 +46,7 @@ class NumiVoiceScreen extends ConsumerStatefulWidget {
 class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
     with TickerProviderStateMixin {
   late final AnimationController _pulseController;
-  late final FlutterTts _androidTts;
+  late final FlutterTts _nativeTts;
   late final AudioPlayer _linuxPlayer;
   FlutterEdgeTts? _linuxTts;
   StreamSubscription<void>? _playerCompleteSubscription;
@@ -53,8 +55,40 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
 
   _VoicePhase _phase = _VoicePhase.connecting;
   bool _muted = false;
+  late bool _speechReady;
   bool _active = true;
   bool _turnInProgress = false;
+  Future<void>? _outputInitialization;
+  bool _outputReady = false;
+
+  Future<void> _ensureOutputInitialized() {
+    if (_outputReady) return Future<void>.value();
+    final pending = _outputInitialization;
+    if (pending != null) return pending;
+    final initialization = _initializeOutput();
+    _outputInitialization = initialization;
+    return initialization;
+  }
+
+  Future<void> _initializeOutput() async {
+    try {
+      if (Platform.isLinux) {
+        _linuxTts = FlutterEdgeTts(
+          voice: 'es-CO-SalomeNeural',
+          voiceLocale: 'es-CO',
+        );
+      } else {
+        await _nativeTts.setLanguage(widget.localeId);
+        await _nativeTts.setSpeechRate(0.48);
+        await _nativeTts.setVolume(1.0);
+        await _nativeTts.awaitSpeakCompletion(true);
+      }
+      _outputReady = true;
+    } catch (_) {
+      _outputInitialization = null;
+      rethrow;
+    }
+  }
   String _draft = '';
   String? _errorMessage;
   double _soundLevel = 0;
@@ -64,11 +98,12 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
   @override
   void initState() {
     super.initState();
+    _speechReady = widget.speechAvailable;
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2300),
     )..repeat();
-    _androidTts = FlutterTts();
+    _nativeTts = FlutterTts();
     _linuxPlayer = AudioPlayer();
     _playerCompleteSubscription = _linuxPlayer.onPlayerComplete.listen((_) {
       final playback = _linuxPlaybackCompleter;
@@ -82,6 +117,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
 
   String get _phaseLabel => switch (_phase) {
     _VoicePhase.connecting => 'Conectando',
+    _VoicePhase.ready => 'Listo para hablar',
     _VoicePhase.listening => _muted ? 'Micrófono pausado' : 'Escuchando',
     _VoicePhase.processing => 'Procesando',
     _VoicePhase.speaking => 'Hablando',
@@ -96,22 +132,12 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
   };
 
   Future<void> _connectAndListen() async {
-    if (!widget.speechAvailable) {
-      _showError('No se pudo iniciar el reconocimiento de voz.');
+    if (!_speechReady) {
+      if (mounted) setState(() => _phase = _VoicePhase.ready);
       return;
     }
     try {
-      if (Platform.isAndroid) {
-        await _androidTts.setLanguage(widget.localeId);
-        await _androidTts.setSpeechRate(0.48);
-        await _androidTts.setVolume(1.0);
-        await _androidTts.awaitSpeakCompletion(true);
-      } else if (Platform.isLinux) {
-        _linuxTts = FlutterEdgeTts(
-          voice: 'es-CO-SalomeNeural',
-          voiceLocale: 'es-CO',
-        );
-      }
+      await _ensureOutputInitialized();
       if (!mounted || !_active) return;
       await _startListening();
     } catch (_) {
@@ -121,6 +147,23 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
 
   Future<void> _startListening() async {
     if (!mounted || !_active || _muted || _turnInProgress) return;
+    if (!_speechReady) {
+      setState(() => _phase = _VoicePhase.connecting);
+      try {
+        _speechReady = await widget.onInitializeSpeech?.call() ?? false;
+      } catch (_) {
+        _speechReady = false;
+      }
+      if (!mounted || !_active) return;
+      if (!_speechReady) {
+        setState(() {
+          _phase = _VoicePhase.error;
+          _errorMessage =
+              'No se pudo activar el reconocimiento. Revisa los permisos del micrófono.';
+        });
+        return;
+      }
+    }
     _resultFallbackTimer?.cancel();
     _draft = '';
     _errorMessage = null;
@@ -237,9 +280,8 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
   }
 
   Future<void> _speak(String text, int operation) async {
-    if (Platform.isAndroid) {
-      await _androidTts.speak(text);
-    } else if (Platform.isLinux) {
+    await _ensureOutputInitialized();
+    if (Platform.isLinux) {
       final tts = _linuxTts;
       if (tts == null) throw StateError('TTS no disponible');
       final audio = await tts.synthesize(text);
@@ -253,12 +295,14 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       if (identical(_linuxPlaybackCompleter, playback)) {
         _linuxPlaybackCompleter = null;
       }
+    } else {
+      await _nativeTts.speak(text);
     }
   }
 
   Future<void> _toggleMicrophone() async {
     if (_phase == _VoicePhase.connecting) return;
-    if (_phase == _VoicePhase.error) {
+    if (_phase == _VoicePhase.error || _phase == _VoicePhase.ready) {
       setState(() {
         _muted = false;
         _phase = _VoicePhase.connecting;
@@ -291,14 +335,21 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       ++_operation;
       widget.onCancelResponse();
     } else if (_phase == _VoicePhase.speaking) {
-      if (Platform.isAndroid) {
-        await _androidTts.stop();
-      } else if (Platform.isLinux) {
-        await _linuxPlayer.stop();
+      if (Platform.isLinux) {
+        try {
+          await _linuxPlayer.stop();
+        } catch (_) {}
         final playback = _linuxPlaybackCompleter;
         if (playback != null && !playback.isCompleted) playback.complete();
+      } else {
+        try {
+          await _nativeTts.stop();
+        } catch (_) {}
       }
+      // _processTurn's finally block restarts the microphone after playback stops.
+      return;
     }
+
     _turnInProgress = false;
     if (!mounted || !_active) return;
     if (_muted) {
@@ -307,7 +358,6 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       await _startListening();
     }
   }
-
   void _showError(String message) {
     if (!mounted) return;
     setState(() {
@@ -326,7 +376,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       await widget.speech.cancel();
     } catch (_) {}
     try {
-      if (Platform.isAndroid) await _androidTts.stop();
+      if (!Platform.isLinux) await _nativeTts.stop();
       if (Platform.isLinux) await _linuxPlayer.stop();
       await _linuxTts?.close();
     } catch (_) {}
@@ -340,7 +390,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
     _resultFallbackTimer?.cancel();
     widget.onSpeechHandlersChanged(null, null);
     unawaited(widget.speech.cancel());
-    unawaited(_androidTts.stop());
+    if (!Platform.isLinux) unawaited(_nativeTts.stop());
     unawaited(_linuxPlayer.dispose());
     unawaited(_linuxTts?.close() ?? Future<void>.value());
     unawaited(_playerCompleteSubscription?.cancel() ?? Future<void>.value());
@@ -500,7 +550,9 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
                       children: [
                         _ControlButton(
                           icon: _muted ? LucideIcons.micOff : LucideIcons.mic,
-                          label: _muted ? 'Activar micrófono' : 'Silenciar',
+                          label: _muted || _phase == _VoicePhase.ready
+                              ? 'Activar micrófono'
+                              : 'Silenciar',
                           palette: palette,
                           onPressed: _toggleMicrophone,
                         ),

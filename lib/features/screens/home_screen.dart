@@ -24,6 +24,7 @@ import '../../core/theme_controller.dart';
 import '../../core/update_service.dart';
 import '../widgets/update_bottom_sheets.dart';
 import '../widgets/ai_response.dart';
+import '../widgets/chat_sources.dart';
 import 'image_viewer_screen.dart';
 import '../widgets/hamburger.dart';
 import '../widgets/no_credits_widget.dart';
@@ -36,8 +37,6 @@ import 'ghost_chat.dart';
 import 'plans_screen.dart';
 import 'numi_voice_screen.dart';
 import '../widgets/numi_loading_animation.dart';
-
-import '../widgets/numi_skeleton.dart';
 
 class ChatPlace {
   final String name;
@@ -75,6 +74,7 @@ class ChatMessage {
   final String? memoryContent;
   final List<Map<String, dynamic>> activities;
   final List<ChatPlace> places;
+  final List<Map<String, dynamic>> sources;
 
   const ChatMessage({
     required this.text,
@@ -89,6 +89,7 @@ class ChatMessage {
     this.memoryContent,
     this.activities = const [],
     this.places = const [],
+    this.sources = const [],
   });
 }
 
@@ -1139,6 +1140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     ? imageUrl
                     : null,
                 imagePrompt: imagePrompt,
+                sources: message.sources,
               );
             }),
           );
@@ -1232,6 +1234,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         builder: (_) => NumiVoiceScreen(
           speech: _speech,
           speechAvailable: _speechAvailable,
+          onInitializeSpeech: () async {
+            await _initSpeech();
+            return _speechAvailable;
+          },
           localeId: Platform.isLinux ? 'es_CO' : _speechLocaleId,
           onSendPrompt: _sendVoicePrompt,
           onCancelResponse: _cancelGeneration,
@@ -1542,6 +1548,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     var createdChat = false;
     var assistantIndex = -1;
     var responseText = '';
+    List<Map<String, dynamic>> responseSources = const [];
     var streamCompleted = false;
 
     List<ChatPlace> responsePlaces = const [];
@@ -1683,6 +1690,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ? Map<String, dynamic>.from(rawPayload)
             : <String, dynamic>{};
 
+        final rawSources = payload['sources'];
+        if (rawSources is List) {
+          responseSources = rawSources
+              .whereType<Map>()
+              .map((source) => Map<String, dynamic>.from(source))
+              .take(8)
+              .toList(growable: false);
+          if (mounted &&
+              !token.isCancelled &&
+              identical(_generationToken, token) &&
+              _activeChatId == chatId) {
+            setState(() {
+              if (assistantIndex >= 0 && assistantIndex < _messages.length) {
+                _messages[assistantIndex] = ChatMessage(
+                  text: responseText,
+                  fromUser: false,
+                  chatId: chatId,
+                  activities: List<Map<String, dynamic>>.from(_currentActivities),
+                  sources: responseSources,
+                );
+              }
+            });
+          }
+        }
+
         if (eventName == 'status') {
           final stage = payload['stage']?.toString() ?? '';
           if (mounted && stage == 'searching_web') {
@@ -1743,6 +1775,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   activities: List<Map<String, dynamic>>.from(
                     _currentActivities,
                   ),
+                  sources: responseSources,
                 );
               }
             });
@@ -1803,6 +1836,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     _currentActivities,
                   ),
                   places: responsePlaces,
+                  sources: responseSources,
                 );
               }
 
@@ -2210,7 +2244,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           onSend: _sendMessage,
           onMicTap: _toggleListening,
           onVoiceTap: _openNumiVoice,
-          voiceAvailable: !kIsWeb && (Platform.isAndroid || Platform.isLinux),
+          voiceAvailable:
+              !kIsWeb &&
+              (Platform.isAndroid ||
+                  Platform.isIOS ||
+                  Platform.isLinux ||
+                  Platform.isWindows),
           onAttachTap: _attachFile,
           onOpenMentionPicker: _openMentionPicker,
         ),
@@ -2246,10 +2285,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         children: [
                           Positioned.fill(
                             child: _isLoadingHistory
-                                ? const Center(
-                                    child: NumiSkeleton(
-                                      kind: NumiSkeletonKind.homeHistory,
-                                      dense: true,
+                                ? Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: palette.accent,
+                                      ),
                                     ),
                                   )
                                 : _messages.isEmpty
@@ -3018,10 +3061,17 @@ class _MessageBubble extends ConsumerWidget {
                           if (progress == null) return child;
                           return SizedBox(
                             height: 220,
-                            child: Center(
-                              child: const NumiSkeleton(
-                                kind: NumiSkeletonKind.imagePreview,
-                                dense: true,
+                            child: ColoredBox(
+                              color: palette.surfaceAlt,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: palette.accent,
+                                  ),
+                                ),
                               ),
                             ),
                           );
@@ -3099,6 +3149,10 @@ class _MessageBubble extends ConsumerWidget {
             if (!isUser && message.places.isNotEmpty) ...[
               const SizedBox(height: 8),
               ...message.places.map((place) => _PlacePreviewCard(place: place)),
+            ],
+            if (!isUser && message.sources.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ChatSources(sources: message.sources, palette: palette),
             ],
             Row(
               mainAxisSize: MainAxisSize.min,
