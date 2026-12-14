@@ -16,6 +16,7 @@ import '../screens/connectors_screen.dart';
 import '../screens/custom_strings.dart';
 import '../screens/projects_screen.dart';
 import '../screens/settings_screen.dart';
+import '../screens/shared_chats.dart';
 import 'numi_loading_animation.dart';
 
 import 'numi_skeleton.dart';
@@ -581,6 +582,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                     MaterialPageRoute(builder: (_) => const ProjectsScreen()),
                   );
                 },
+              ),
+              _DrawerItem(
+                icon: LucideIcons.users,
+                label: english ? 'Shared chats' : 'Chats compartidos',
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) =>
+                      SharedChatsScreen(desktopSheet: desktopSheet),
+                ),
               ),
               _DrawerItem(
                 icon: LucideIcons.package,
