@@ -44,7 +44,7 @@
 
             <meta-data
                     android:name="flutter_deeplinking_enabled"
-                    android:value="true" />
+                    android:value="false" />
 
             <meta-data
                     android:name="io.flutter.embedding.android.NormalTheme"
