@@ -231,9 +231,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         final launched = await Supabase.instance.client.auth.signInWithOAuth(
           OAuthProvider.google,
           redirectTo: kIsWeb ? null : Env.authRedirectUrl,
-          authScreenLaunchMode: defaultTargetPlatform == TargetPlatform.android
-              ? LaunchMode.externalApplication
-              : LaunchMode.platformDefault,
+          authScreenLaunchMode: kIsWeb
+              ? LaunchMode.platformDefault
+              : LaunchMode.externalApplication,
         );
         if (!launched) {
           throw StateError('No se pudo abrir la autenticación de Google.');
@@ -314,10 +314,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _successText = null;
     });
     try {
-      await Supabase.instance.client.auth.signInWithOAuth(
+      final launched = await Supabase.instance.client.auth.signInWithOAuth(
         OAuthProvider.github,
-        redirectTo: Env.authRedirectUrl,
+        redirectTo: kIsWeb ? null : Env.authRedirectUrl,
+        authScreenLaunchMode: kIsWeb
+            ? LaunchMode.platformDefault
+            : LaunchMode.externalApplication,
       );
+      if (!launched) {
+        throw StateError('No se pudo abrir la autenticación de GitHub.');
+      }
     } on AuthException catch (error) {
       if (!mounted) return;
       setState(
