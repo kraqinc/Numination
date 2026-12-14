@@ -16,7 +16,7 @@ import '../screens/connectors_screen.dart';
 import '../screens/custom_strings.dart';
 import '../screens/projects_screen.dart';
 import '../screens/settings_screen.dart';
-import 'numi_loading_animation.dart';
+import '../screens/shared_chats.dart';
 
 import 'numi_skeleton.dart';
 
@@ -583,6 +583,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                 },
               ),
               _DrawerItem(
+                icon: LucideIcons.users,
+                label: english ? 'Shared chats' : 'Chats compartidos',
+                color: palette.textPrimary,
+                onTap: () => _openDrawerModule(
+                  (desktopSheet) =>
+                      SharedChatsScreen(desktopSheet: desktopSheet),
+                ),
+              ),
+              _DrawerItem(
                 icon: LucideIcons.package,
                 label: context.l10n.artifacts,
                 color: palette.textPrimary,
@@ -824,13 +833,11 @@ class _DrawerItem extends StatelessWidget {
     required this.label,
     required this.color,
     required this.onTap,
-    this.trailing,
   });
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback onTap;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -858,7 +865,6 @@ class _DrawerItem extends StatelessWidget {
                   ),
                 ),
               ),
-              if (trailing != null) ...[const SizedBox(width: 8), trailing!],
             ],
           ),
         ),

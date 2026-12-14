@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -86,12 +88,14 @@ class CoderChatScreen extends ConsumerStatefulWidget {
     required this.projectName,
     this.chatId,
     this.localDirectoryPath,
+    this.initialPrompt,
   });
 
   final String projectId;
   final String projectName;
   final String? chatId;
   final String? localDirectoryPath;
+  final String? initialPrompt;
 
   @override
   ConsumerState<CoderChatScreen> createState() => _CoderChatScreenState();
@@ -148,6 +152,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   bool _loadingMessages = false;
   int _messageLoadRevision = 0;
   bool _isSending = false;
+  bool _hasCompletedCoderTurn = false;
+  bool _showDesktopEditor = false;
   bool _openingPreview = false;
   bool _isListening = false;
   bool _speechAvailable = false;
@@ -165,6 +171,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
   bool _hasChanges = false;
   CoderChangeProposal? _pendingChangeProposal;
   bool _proposalDialogOpen = false;
+  bool _proposalAppliedForCurrentResponse = false;
   final List<String> _lastChangedPaths = [];
   final List<String> _lastDeletedPaths = [];
   final Map<String, String?> _diffOriginalContent = {};
@@ -183,6 +190,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     setState(() {
       _chatId = null;
       _messages.clear();
+      _hasCompletedCoderTurn = false;
+      _showDesktopEditor = false;
+      _mobileCoderTab = 0;
       _pendingAttachments.clear();
       _messageController.clear();
       _isSending = false;
@@ -226,6 +236,18 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     _mobileGestureStart = null;
   }
 
+  Future<void> _initializeCoderConversation() async {
+    try {
+      await _refreshPendingProposal(openDialog: true);
+    } catch (_) {
+      // A pending proposal lookup must not discard a handed-off user request.
+    }
+    final prompt = widget.initialPrompt?.trim();
+    if (!mounted || prompt == null || prompt.isEmpty || _isSending) return;
+    _messageController.text = prompt;
+    await _sendMessage();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -238,7 +260,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     _loadMessages();
     _loadPreviewLink();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refreshPendingProposal(openDialog: true));
+      if (mounted) unawaited(_initializeCoderConversation());
     });
   }
 
@@ -417,6 +439,10 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
         _messages
           ..clear()
           ..addAll(loadedMessages);
+        _hasCompletedCoderTurn =
+            loadedMessages.isNotEmpty && !loadedMessages.last.fromUser;
+        _showDesktopEditor = false;
+        if (!_hasCompletedCoderTurn) _mobileCoderTab = 0;
         _loadingMessages = false;
       });
 
@@ -550,9 +576,32 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
       if (!mounted) return;
 
+      final desktopPlatform =
+          Platform.isWindows || Platform.isLinux || _isDesktopCoder(context);
+      FileItem? selectedDesktopFile;
+      if (desktopPlatform) {
+        final previousPath = _desktopSelectedFile?.path;
+        if (previousPath != null) {
+          for (final file in files) {
+            if (!file.isDirectory && file.path == previousPath) {
+              selectedDesktopFile = file;
+              break;
+            }
+          }
+        }
+        if (selectedDesktopFile == null) {
+          final candidates = files.where((file) => !file.isDirectory).toList()
+            ..sort(
+              (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+            );
+          if (candidates.isNotEmpty) selectedDesktopFile = candidates.first;
+        }
+      }
+
       setState(() {
         _files = files;
         _loadingFiles = false;
+        if (desktopPlatform) _desktopSelectedFile = selectedDesktopFile;
       });
     } catch (_) {
       if (!mounted) return;
@@ -1055,6 +1104,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
         }
       }
     }
+    _proposalAppliedForCurrentResponse = true;
     return null;
   }
 
@@ -1077,6 +1127,426 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       return error.message;
     } catch (_) {
       return AppErrorMessages.connectionFailure;
+    }
+  }
+
+  String _newCoderExecutionId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes
+        .map((value) => value.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  Future<void> _runCoderCommands(dynamic rawCommands) async {
+    final localPath = _localDirectoryPath?.trim() ?? '';
+    if (localPath.isEmpty ||
+        !(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
+      return;
+    }
+    if (rawCommands is! List || rawCommands.isEmpty) return;
+
+    const allowed = <String>{
+      'flutter',
+      'dart',
+      'npm',
+      'pnpm',
+      'yarn',
+      'node',
+      'python',
+      'python3',
+      'pip',
+      'pip3',
+      'git',
+      'gradle',
+      'java',
+      'cmake',
+      'make',
+      'cargo',
+      'rustc',
+      'go',
+      'dotnet',
+      'swift',
+      'xcodebuild',
+      'deno',
+      'bun',
+      './gradlew',
+      'gradlew.bat',
+    };
+    const blockedGit = <String>{
+      'push',
+      'reset',
+      'clean',
+      'rebase',
+      'filter-branch',
+      'gc',
+      'prune',
+    };
+    final rootDirectory = Directory(localPath);
+    if (!await rootDirectory.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('La carpeta local de Coder ya no existe.'),
+          ),
+        );
+      }
+      return;
+    }
+    final root = await rootDirectory.resolveSymbolicLinks();
+
+    for (final raw in rawCommands) {
+      if (!mounted || raw is! Map) return;
+      final command = Map<String, dynamic>.from(raw);
+      final executable = command['executable']?.toString().trim() ?? '';
+      final args = (command['args'] as List? ?? const <dynamic>[])
+          .map((value) => value.toString())
+          .toList();
+      final relativeCwd = command['cwd']?.toString().trim().isNotEmpty == true
+          ? command['cwd'].toString().trim()
+          : '.';
+      final label = command['summary']?.toString().trim().isNotEmpty == true
+          ? command['summary'].toString().trim()
+          : 'Comando solicitado por Coder';
+      final timeoutMs =
+          (command['timeoutMs'] as num?)?.toInt().clamp(1000, 120000).toInt() ??
+          120000;
+
+      final normalizedCwd = relativeCwd.replaceAll('\\', '/');
+      final cwdParts = normalizedCwd.split('/');
+      final invalidCwd =
+          normalizedCwd.startsWith('/') ||
+          RegExp(r'^[A-Za-z]:').hasMatch(normalizedCwd) ||
+          cwdParts.any(
+            (part) => part == '..' || part.isEmpty && normalizedCwd != '.',
+          );
+      final hasNul = args.any(
+        (arg) => arg.contains('\u0000') || arg.length > 2000,
+      );
+      final hasShellControl =
+          Platform.isWindows &&
+          (args.any((arg) => RegExp(r'["&|<>^%!()\r\n]').hasMatch(arg)) ||
+              RegExp(r'["&|<>^%!()\r\n]').hasMatch(executable));
+      final firstArg = args.isEmpty ? '' : args.first.toLowerCase();
+      final unsafeInterpreter =
+          (executable == 'python' || executable == 'python3') &&
+              firstArg == '-c' ||
+          executable == 'node' && (firstArg == '-e' || firstArg == '--eval') ||
+          executable == 'git' && blockedGit.contains(firstArg) ||
+          executable == 'npm' &&
+              (firstArg == 'publish' || firstArg == 'unpublish');
+
+      if (!allowed.contains(executable) ||
+          args.length > 80 ||
+          hasNul ||
+          invalidCwd ||
+          hasShellControl ||
+          unsafeInterpreter) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Comando bloqueado por la política local: $executable',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      final workingDirectory = Directory(
+        '$root${Platform.pathSeparator}${normalizedCwd == '.' ? '' : normalizedCwd.replaceAll('/', Platform.pathSeparator)}',
+      );
+      if (!await workingDirectory.exists()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('No existe el directorio de trabajo: $relativeCwd'),
+            ),
+          );
+        }
+        return;
+      }
+      final resolvedCwd = await workingDirectory.resolveSymbolicLinks();
+      if (resolvedCwd != root &&
+          !resolvedCwd.startsWith('$root${Platform.pathSeparator}')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'El comando intenta salir de la carpeta del proyecto.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+
+      final commandPreview = [executable, ...args].join(' ');
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Permitir comando local'),
+          content: SelectableText(
+            '$label\n\n$commandPreview\n\nDirectorio: $relativeCwd\nLímite: ${(timeoutMs / 1000).ceil()} s',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Permitir ejecutar'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+
+      final executionId = _newCoderExecutionId();
+      final auditBase = <String, dynamic>{
+        'executionId': executionId,
+        'projectId': widget.projectId,
+        if (_chatId != null) 'chatId': _chatId,
+        'executable': executable,
+        'args': args,
+        'cwd': relativeCwd,
+      };
+      var commandAuditPrepared = false;
+      var commandAuditStarted = false;
+      Process? runningProcess;
+      int? liveCommandMessageIndex;
+      try {
+        final prepared = ApiClient.decode(
+          await ApiClient.post('/ai/agent/execute', {
+            ...auditBase,
+            'action': 'prepare',
+          }),
+        );
+        if (prepared is! Map || prepared['success'] != true) {
+          throw ApiException(403, 'Supabase no autorizó el comando.');
+        }
+        commandAuditPrepared = true;
+
+        final safeEnvironment = <String, String>{};
+        const safeEnvironmentKeys = <String>{
+          'PATH',
+          'HOME',
+          'USERPROFILE',
+          'SYSTEMROOT',
+          'WINDIR',
+          'TEMP',
+          'TMP',
+          'LOCALAPPDATA',
+          'APPDATA',
+          'ANDROID_HOME',
+          'ANDROID_SDK_ROOT',
+          'JAVA_HOME',
+          'FLUTTER_ROOT',
+          'PUB_CACHE',
+          'PATHEXT',
+          'COMSPEC',
+        };
+        for (final entry in Platform.environment.entries) {
+          if (safeEnvironmentKeys.contains(entry.key.toUpperCase())) {
+            safeEnvironment[entry.key] = entry.value;
+          }
+        }
+
+        final Process process;
+        if (Platform.isWindows) {
+          final commandLine = [
+            executable,
+            ...args,
+          ].map((value) => '"$value"').join(' ');
+          process = await Process.start(
+            Platform.environment['ComSpec'] ?? 'cmd.exe',
+            ['/d', '/s', '/c', '"$commandLine"'],
+            workingDirectory: resolvedCwd,
+            runInShell: false,
+            environment: safeEnvironment,
+            includeParentEnvironment: false,
+          );
+        } else {
+          process = await Process.start(
+            executable,
+            args,
+            workingDirectory: resolvedCwd,
+            runInShell: false,
+            environment: safeEnvironment,
+            includeParentEnvironment: false,
+          );
+        }
+        runningProcess = process;
+        try {
+          ApiClient.decode(
+            await ApiClient.post('/ai/agent/execute', {
+              ...auditBase,
+              'action': 'started',
+            }),
+          );
+          commandAuditStarted = true;
+        } catch (_) {
+          process.kill();
+          rethrow;
+        }
+
+        final stdoutBuffer = StringBuffer();
+        final stderrBuffer = StringBuffer();
+        final startedAt = DateTime.now();
+        String redactOutput(String value) => value
+            .replaceAll(
+              RegExp(
+                r'(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})',
+                caseSensitive: false,
+              ),
+              '[REDACTED]',
+            )
+            .replaceAll(
+              RegExp(
+                r'((?:API_KEY|ACCESS_TOKEN|PASSWORD|SECRET)\s*[:=]\s*)[^\s]+',
+                caseSensitive: false,
+              ),
+              r'$1[REDACTED]',
+            );
+        final commandMessageIndex = _messages.length;
+        liveCommandMessageIndex = commandMessageIndex;
+        setState(
+          () => _messages.add(
+            _CoderMessage(
+              text: 'Comando: $commandPreview\nEstado: ejecutándose...',
+              fromUser: false,
+            ),
+          ),
+        );
+        var lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+        void publishCommandOutput({bool force = false}) {
+          if (!mounted || commandMessageIndex >= _messages.length) return;
+          final now = DateTime.now();
+          if (!force && now.difference(lastUiUpdate).inMilliseconds < 80) {
+            return;
+          }
+          lastUiUpdate = now;
+          final output = [
+            'Comando: $commandPreview',
+            'Estado: ejecutándose...',
+            if (stdoutBuffer.isNotEmpty)
+              '\nSalida:\n${redactOutput(stdoutBuffer.toString())}',
+            if (stderrBuffer.isNotEmpty)
+              '\nErrores:\n${redactOutput(stderrBuffer.toString())}',
+          ].join('\n');
+          setState(() {
+            _messages[commandMessageIndex] = _CoderMessage(
+              text: output,
+              fromUser: false,
+            );
+          });
+          _scrollToBottom();
+        }
+
+        void appendLimited(StringBuffer buffer, String chunk) {
+          final remaining = 20000 - buffer.length;
+          if (remaining > 0) {
+            buffer.write(
+              chunk.length <= remaining ? chunk : chunk.substring(0, remaining),
+            );
+            publishCommandOutput();
+          }
+        }
+
+        final stdoutSub = process.stdout
+            .transform(utf8.decoder)
+            .listen((chunk) => appendLimited(stdoutBuffer, chunk));
+        final stderrSub = process.stderr
+            .transform(utf8.decoder)
+            .listen((chunk) => appendLimited(stderrBuffer, chunk));
+        var exitCode = -1;
+        try {
+          exitCode = await process.exitCode.timeout(
+            Duration(milliseconds: timeoutMs),
+            onTimeout: () {
+              process.kill();
+              return -1;
+            },
+          );
+        } finally {
+          await stdoutSub.cancel();
+          await stderrSub.cancel();
+        }
+        final durationMs = DateTime.now().difference(startedAt).inMilliseconds;
+        final stdoutText = stdoutBuffer.toString();
+        final stderrText = stderrBuffer.toString();
+        ApiClient.decode(
+          await ApiClient.post('/ai/agent/execute', {
+            ...auditBase,
+            'action': 'finish',
+            'stdout': stdoutText,
+            'stderr': stderrText,
+            'exitCode': exitCode,
+            'durationMs': durationMs,
+          }),
+        );
+        runningProcess = null;
+
+        if (!mounted) return;
+        final output = [
+          'Comando: $commandPreview',
+          'Estado: ${exitCode == 0
+              ? 'completado'
+              : exitCode == -1
+              ? 'tiempo agotado o interrumpido'
+              : 'falló ($exitCode)'}',
+          if (stdoutText.isNotEmpty) '\nSalida:\n${redactOutput(stdoutText)}',
+          if (stderrText.isNotEmpty) '\nErrores:\n${redactOutput(stderrText)}',
+        ].join('\n');
+        setState(() {
+          if (commandMessageIndex < _messages.length) {
+            _messages[commandMessageIndex] = _CoderMessage(
+              text: output,
+              fromUser: false,
+            );
+          }
+        });
+        _scrollToBottom();
+        if (exitCode != 0) return;
+      } catch (error) {
+        runningProcess?.kill();
+        if (commandAuditPrepared) {
+          try {
+            await ApiClient.post('/ai/agent/execute', {
+              ...auditBase,
+              'action': commandAuditStarted ? 'finish' : 'cancel',
+              if (commandAuditStarted) 'stdout': '',
+              if (commandAuditStarted) 'stderr': error.toString(),
+              if (commandAuditStarted) 'exitCode': -1,
+              if (commandAuditStarted) 'durationMs': 0,
+            });
+          } catch (_) {}
+        }
+        if (mounted &&
+            liveCommandMessageIndex != null &&
+            liveCommandMessageIndex < _messages.length) {
+          setState(() {
+            _messages[liveCommandMessageIndex!] = _CoderMessage(
+              text: 'Comando: $commandPreview\nEstado: falló\n$error',
+              fromUser: false,
+            );
+          });
+          _scrollToBottom();
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('No se pudo ejecutar el comando local: $error'),
+            ),
+          );
+        }
+        return;
+      }
     }
   }
 
@@ -1154,6 +1624,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
       _pendingAttachments.clear();
       _messageController.clear();
+      _hasCompletedCoderTurn = false;
+      _showDesktopEditor = false;
+      _mobileCoderTab = 0;
       _isSending = true;
       _generationToken = token;
       _errorText = null;
@@ -1182,17 +1655,66 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
         throw const ApiRequestCancelled();
       }
 
-      final response = await ApiClient.postQueuedCancelable('/ai/coder/queue', {
-        'prompt': prompt,
-        'projectId': widget.projectId,
-        'chatId': _chatId,
-        'overthink': _overthink,
-        'attachments': attachments
-            .map((file) => {'name': file.name, 'content': file.content})
-            .toList(),
-      }, token);
+      Map<String, dynamic>? queuedResult;
+      var streamedText = '';
+      int? assistantMessageIndex;
+      await for (final event in ApiClient.postQueuedProgress(
+        '/ai/coder/queue',
+        {
+          'prompt': prompt,
+          'projectId': widget.projectId,
+          'chatId': _chatId,
+          'overthink': _overthink,
+          'attachments': attachments
+              .map((file) => {'name': file.name, 'content': file.content})
+              .toList(),
+          'localExecutionAvailable':
+              (Platform.isLinux || Platform.isWindows || Platform.isMacOS) &&
+              (_localDirectoryPath?.trim().isNotEmpty ?? false) &&
+              Directory(_localDirectoryPath!.trim()).existsSync(),
+        },
+        token,
+      )) {
+        if (!mounted || token.isCancelled) return;
+        final eventName = event['event']?.toString();
+        final payload = event['data'] is Map
+            ? Map<String, dynamic>.from(event['data'] as Map)
+            : <String, dynamic>{};
+        if (eventName == 'delta') {
+          final delta = payload['text']?.toString() ?? '';
+          if (delta.isNotEmpty) {
+            streamedText += delta;
+            setState(() {
+              if (assistantMessageIndex == null) {
+                assistantMessageIndex = _messages.length;
+                _messages.add(
+                  _CoderMessage(
+                    text: streamedText,
+                    fromUser: false,
+                    animateCharacters: false,
+                  ),
+                );
+              } else if (assistantMessageIndex! < _messages.length) {
+                _messages[assistantMessageIndex!] = _CoderMessage(
+                  text: streamedText,
+                  fromUser: false,
+                  animateCharacters: false,
+                );
+              }
+            });
+            _scrollToBottom();
+          }
+        } else if (eventName == 'done') {
+          queuedResult = payload;
+        }
+      }
 
-      final data = ApiClient.decode(response) as Map<String, dynamic>;
+      if (queuedResult == null) {
+        throw ApiException(502, AppErrorMessages.invalidResponse);
+      }
+      final data = queuedResult;
+
+      if (!mounted || token.isCancelled) return;
 
       if (!mounted || token.isCancelled) return;
 
@@ -1212,14 +1734,26 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
           );
         }
 
-        _messages.add(
-          _CoderMessage(
-            text: '${data['response'] ?? ''}',
+        final finalResponse = '${data['response'] ?? streamedText}';
+        if (assistantMessageIndex != null &&
+            assistantMessageIndex! < _messages.length) {
+          _messages[assistantMessageIndex!] = _CoderMessage(
+            text: finalResponse,
             fromUser: false,
             id: data['assistantMessageId']?.toString(),
-            animateCharacters: true,
-          ),
-        );
+            animateCharacters: false,
+          );
+        } else {
+          _messages.add(
+            _CoderMessage(
+              text: finalResponse,
+              fromUser: false,
+              id: data['assistantMessageId']?.toString(),
+              animateCharacters: false,
+            ),
+          );
+        }
+        _hasCompletedCoderTurn = '${data['response'] ?? ''}'.trim().isNotEmpty;
       });
       final changeSetId = data['changeSetId']?.toString();
       CoderChangeProposal? proposal;
@@ -1234,7 +1768,11 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
       }
       if (proposal != null && mounted) {
         setState(() => _pendingChangeProposal = proposal);
+        _proposalAppliedForCurrentResponse = false;
         await _showProposal(proposal);
+        if (_proposalAppliedForCurrentResponse && mounted) {
+          await _runCoderCommands(data['commands']);
+        }
       } else if ((changed.isNotEmpty || deleted.isNotEmpty) && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -1243,6 +1781,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
             ),
           ),
         );
+      } else {
+        await _runCoderCommands(data['commands']);
       }
     } on ApiRequestCancelled {
       return;
@@ -1840,7 +2380,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     _closeFileDrawerIfOpen();
     setState(() {
       _mobileSelectedFile = file;
-      _mobileCoderTab = 1;
+      _mobileCoderTab = _hasCompletedCoderTurn ? 1 : 0;
     });
   }
 
@@ -2121,86 +2661,123 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     });
   }
 
-  List<Widget> _buildFileTree() {
+  List<Widget> _buildFileTree({String parentPath = '', int depth = 0}) {
     final widgets = <Widget>[];
-
-    final rootFiles = <FileItem>[];
-    final folders = <String, List<FileItem>>{};
+    final normalizedParent = parentPath
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+'), '/')
+        .replaceAll(RegExp(r'^/+|/+$'), '');
+    final prefix = normalizedParent.isEmpty ? '' : '$normalizedParent/';
+    final folderNames = <String>{};
+    final directFiles = <FileItem>[];
 
     for (final file in _files) {
-      if (file.isDirectory) continue;
-
-      final parts = file.path.split('/');
-
-      if (parts.length > 1) {
-        folders.putIfAbsent(parts.first, () => <FileItem>[]).add(file);
+      final path = file.path
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'/+'), '/')
+          .replaceAll(RegExp(r'^/+|/+$'), '');
+      if (path.isEmpty || !path.startsWith(prefix)) continue;
+      final remainder = path.substring(prefix.length);
+      if (remainder.isEmpty) continue;
+      final segments = remainder.split('/');
+      if (file.isDirectory || segments.length > 1) {
+        folderNames.add(segments.first);
       } else {
-        rootFiles.add(file);
+        directFiles.add(file);
       }
     }
 
-    for (final file in rootFiles) {
+    final folders = folderNames.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    directFiles.sort(
+      (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+    );
+
+    for (final folderName in folders) {
+      final folderPath = prefix + folderName;
+      final expanded = _expandedFolders.contains(folderPath);
       widgets.add(
-        ListTile(
-          selected: _desktopSelectedFile?.id == file.id,
-          leading: const Icon(LucideIcons.fileCode2, size: 20),
-          title: Text(file.path),
-          onTap: () {
-            _closeFileDrawerIfOpen();
-            _previewFile(file);
-          },
-        ),
-      );
-    }
-
-    for (final entry in folders.entries) {
-      final folderName = entry.key;
-      final folderFiles = entry.value;
-      final isExpanded = _expandedFolders.contains(folderName);
-
-      widgets.add(
-        ListTile(
-          leading: const Icon(LucideIcons.folder, size: 20),
-          title: Text(folderName),
-          trailing: Icon(
-            isExpanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-            size: 18,
-          ),
-          onTap: () {
-            setState(() {
-              if (isExpanded) {
-                _expandedFolders.remove(folderName);
-              } else {
-                _expandedFolders.add(folderName);
-              }
-            });
-          },
-        ),
-      );
-
-      if (isExpanded) {
-        for (final file in folderFiles) {
-          final relative = file.path.substring(folderName.length + 1);
-
-          widgets.add(
-            Padding(
-              padding: const EdgeInsets.only(left: 22),
-              child: ListTile(
-                dense: true,
-                leading: const Icon(LucideIcons.fileCode2, size: 18),
-                title: Text(relative),
-                onTap: () {
-                  _closeFileDrawerIfOpen();
-                  _previewFile(file);
-                },
+        Padding(
+          padding: EdgeInsets.only(left: depth * 14.0),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              minLeadingWidth: 18,
+              horizontalTitleGap: 8,
+              leading: Icon(
+                expanded ? LucideIcons.folderOpen : LucideIcons.folder,
+                size: 17,
               ),
+              title: Text(
+                folderName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: Icon(
+                expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
+                size: 15,
+              ),
+              onTap: () {
+                setState(() {
+                  if (expanded) {
+                    _expandedFolders.remove(folderPath);
+                  } else {
+                    _expandedFolders.add(folderPath);
+                  }
+                });
+              },
             ),
-          );
-        }
+          ),
+        ),
+      );
+      if (expanded) {
+        widgets.addAll(
+          _buildFileTree(parentPath: folderPath, depth: depth + 1),
+        );
       }
     }
 
-    if (widgets.isEmpty) {
+    for (final file in directFiles) {
+      final selected =
+          _desktopSelectedFile?.id == file.id ||
+          _mobileSelectedFile?.id == file.id;
+      final normalizedPath = file.path.replaceAll('\\', '/');
+      final name = normalizedPath.split('/').last;
+      widgets.add(
+        Padding(
+          padding: EdgeInsets.only(left: depth * 14.0),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              minLeadingWidth: 18,
+              horizontalTitleGap: 8,
+              selected: selected,
+              leading: const Icon(LucideIcons.fileCode2, size: 16),
+              title: Tooltip(
+                message: file.path,
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              onTap: () {
+                _closeFileDrawerIfOpen();
+                _previewFile(file);
+              },
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (widgets.isEmpty && parentPath.isEmpty) {
       widgets.add(
         const Padding(
           padding: EdgeInsets.all(16),
@@ -2208,7 +2785,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
         ),
       );
     }
-
     return widgets;
   }
 
@@ -2272,375 +2848,217 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
     );
   }
 
-  Widget _buildDesktopFilesPane(AppPalette palette) => Container(
-    decoration: BoxDecoration(
+  Widget _buildDesktopFilesPane(AppPalette palette) {
+    final maxTreeHeight = (MediaQuery.sizeOf(context).height * 0.34)
+        .clamp(140.0, 300.0)
+        .toDouble();
+
+    return Material(
       color: palette.surface,
-      border: Border.all(color: palette.border),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: Column(
-      children: [
-        SizedBox(
-          height: 46,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            child: Row(
-              children: [
-                Icon(LucideIcons.folderOpen, size: 15, color: palette.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'EXPLORER',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${_files.length}',
-                  style: TextStyle(color: palette.textSecondary, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: palette.surface,
+          border: Border.all(color: palette.border),
+          borderRadius: BorderRadius.circular(8),
         ),
-        Divider(height: 1, color: palette.border),
-        Expanded(
-          child: _loadingFiles
-              ? const Center(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: 46,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.folderOpen,
+                      size: 15,
+                      color: palette.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Files',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${_files.length}',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: palette.border),
+            if (_loadingFiles)
+              const SizedBox(
+                height: 52,
+                child: Center(
                   child: NumiSkeleton(
                     kind: NumiSkeletonKind.files,
                     dense: true,
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxTreeHeight),
+                child: ListView(
+                  shrinkWrap: true,
+                  physics: const ClampingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   children: _buildFileTree(),
                 ),
-        ),
-      ],
-    ),
-  );
+              ),
 
-  Widget _buildDesktopActivityRail(AppPalette palette) => Container(
-    width: 46,
-    margin: const EdgeInsets.only(left: 10, right: 8),
-    decoration: BoxDecoration(
-      color: palette.surface,
-      border: Border.all(color: palette.border),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: Column(
-      children: [
-        const SizedBox(height: 8),
-        _activityRailButton(
-          palette,
-          LucideIcons.files,
-          'Explorador de archivos',
-          selected: _showDesktopExplorer,
-          onPressed: () =>
-              setState(() => _showDesktopExplorer = !_showDesktopExplorer),
+            const Spacer(),
+          ],
         ),
-        _activityRailButton(
-          palette,
-          LucideIcons.eye,
-          'Vista previa',
-          onPressed: _openPreview,
-        ),
-        _activityRailButton(
-          palette,
-          LucideIcons.gitCompareArrows,
-          'Revisar cambios',
-          onPressed: _pendingChangeProposal == null ? null : _openChangesDiff,
-        ),
-        const Spacer(),
-        _activityRailButton(
-          palette,
-          LucideIcons.undo2,
-          'Deshacer cambios',
-          onPressed: _hasChanges ? _undoChanges : null,
-        ),
-        const SizedBox(height: 8),
-      ],
-    ),
-  );
-
-  Widget _activityRailButton(
-    AppPalette palette,
-    IconData icon,
-    String tooltip, {
-    bool selected = false,
-    VoidCallback? onPressed,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
-      style: IconButton.styleFrom(
-        foregroundColor: selected ? palette.accent : palette.textSecondary,
-        backgroundColor: selected
-            ? palette.accent.withValues(alpha: 0.12)
-            : Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       ),
-      icon: Icon(icon, size: 18),
-    ),
-  );
+    );
+  }
 
-  Widget _buildDesktopToolbar(AppPalette palette) => Container(
-    height: 64,
-    padding: const EdgeInsets.symmetric(horizontal: 20),
-    decoration: BoxDecoration(
-      color: palette.surface,
-      border: Border(bottom: BorderSide(color: palette.border)),
-    ),
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+  Widget _buildDesktopToolbar(AppPalette palette) {
+    final projectPath = _localDirectoryPath?.trim().isNotEmpty == true
+        ? '${widget.projectName} ($_localDirectoryPath)'
+        : widget.projectName;
+
+    return Container(
+      height: 58,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(bottom: BorderSide(color: palette.border)),
+      ),
       child: Row(
         children: [
-          _desktopToolButton(
-            palette,
-            'Volver a tus chats',
-            LucideIcons.arrowLeft,
-            onPressed: () => Navigator.of(context).maybePop(),
+          IconButton(
+            tooltip: _showDesktopExplorer ? 'Ocultar Files' : 'Mostrar Files',
+            onPressed: () =>
+                setState(() => _showDesktopExplorer = !_showDesktopExplorer),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(LucideIcons.menu, color: palette.textPrimary),
           ),
-          SizedBox(
-            width: 210,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'WORKSPACE / CODER',
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Numination Coder',
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+          Container(
+            width: 29,
+            height: 29,
+            decoration: BoxDecoration(
+              color: palette.accent.withValues(alpha: .11),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(LucideIcons.code2, color: palette.accent, size: 17),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Numination',
+            maxLines: 1,
+            style: TextStyle(
+              color: palette.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          _desktopToolButton(
-            palette,
-            widget.projectName,
-            LucideIcons.folderOpen,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const ProjectsScreen()),
+          const SizedBox(width: 14),
+          Container(width: 1, height: 24, color: palette.border),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Project: $projectPath',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.textPrimary, fontSize: 12),
             ),
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Nuevo proyecto',
-            LucideIcons.plus,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const ProjectsScreen()),
-            ),
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Nuevo chat',
-            LucideIcons.plus,
-            onPressed: _startNewCoderChat,
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Vista previa',
-            LucideIcons.eye,
-            onPressed: _openPreview,
-          ),
-          _desktopIconToolButton(
-            palette,
-            'Diferencias',
-            LucideIcons.gitCompareArrows,
-            onPressed: _pendingChangeProposal != null ? _openChangesDiff : null,
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Deshacer',
-            LucideIcons.undo2,
-            onPressed: _hasChanges ? _undoChanges : null,
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Exportar ZIP',
-            LucideIcons.download,
-            onPressed: _downloadProject,
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Dependencias',
-            LucideIcons.package,
-            onPressed: _openDependenciesFile,
-          ),
-          const SizedBox(width: 8),
-          _desktopToolButton(
-            palette,
-            'Arquitectura',
-            LucideIcons.gitBranch,
-            onPressed: _openArchitectureFile,
           ),
         ],
       ),
-    ),
-  );
-
-  void _openDependenciesFile() {
-    for (final file in _files) {
-      if (!file.isDirectory &&
-          (file.path.endsWith('package.json') ||
-              file.path.endsWith('pubspec.yaml'))) {
-        _previewFile(file);
-        return;
-      }
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('No se encontró el archivo de dependencias.'),
-      ),
     );
   }
 
-  void _openArchitectureFile() {
-    for (final file in _files) {
-      final path = file.path.toLowerCase();
-      if (!file.isDirectory &&
-          (path.endsWith('readme.md') || path.endsWith('numination.md'))) {
-        _previewFile(file);
+  Future<void> _openLocalTerminal() async {
+    final rawPath = _localDirectoryPath?.trim();
+    if (rawPath == null || rawPath.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Vincula una carpeta local para abrir la terminal del proyecto.',
+          ),
+        ),
+      );
+      return;
+    }
+    final directory = Directory(rawPath);
+    if (!await directory.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('La carpeta local del proyecto ya no existe.'),
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      if (Platform.isWindows) {
+        await Process.start(
+          Platform.environment['ComSpec'] ?? 'cmd.exe',
+          const ['/K'],
+          workingDirectory: directory.path,
+          mode: ProcessStartMode.detached,
+          runInShell: false,
+        );
         return;
       }
+      if (Platform.isMacOS) {
+        await Process.start('open', [
+          '-a',
+          'Terminal',
+          directory.path,
+        ], mode: ProcessStartMode.detached);
+        return;
+      }
+      const terminals = <String>[
+        'x-terminal-emulator',
+        'kgx',
+        'kitty',
+        'foot',
+        'alacritty',
+        'konsole',
+        'gnome-terminal',
+        'xterm',
+      ];
+      for (final executable in terminals) {
+        try {
+          await Process.start(
+            executable,
+            const <String>[],
+            workingDirectory: directory.path,
+            mode: ProcessStartMode.detached,
+            runInShell: false,
+          );
+          return;
+        } catch (_) {
+          // Try the next installed terminal emulator; no shell command is executed here.
+        }
+      }
+      throw StateError('No se encontró un emulador de terminal compatible.');
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo abrir la terminal local: $error')),
+      );
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('No se encontró README ni NUMINATION.md.')),
-    );
   }
-
-  Widget _desktopIconToolButton(
-    AppPalette palette,
-    String tooltip,
-    IconData icon, {
-    VoidCallback? onPressed,
-  }) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: Tooltip(
-      message: tooltip,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: palette.textSecondary,
-          side: BorderSide(color: palette.border),
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(38, 38),
-          fixedSize: const Size(38, 38),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(11),
-          ),
-        ),
-        child: Icon(icon, size: 17),
-      ),
-    ),
-  );
-
-  Widget _desktopToolButton(
-    AppPalette palette,
-    String label,
-    IconData icon, {
-    VoidCallback? onPressed,
-  }) => Padding(
-    padding: const EdgeInsets.only(right: 8),
-    child: OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 15),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: palette.textSecondary,
-        side: BorderSide(color: palette.border),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        minimumSize: const Size(0, 38),
-        textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-      ),
-    ),
-  );
-
-  Widget _buildDesktopPublishBar(AppPalette palette) => Container(
-    margin: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-    decoration: BoxDecoration(
-      color: palette.surface,
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: palette.border),
-    ),
-    child: Row(
-      children: [
-        Icon(LucideIcons.gitBranch, size: 17, color: palette.textSecondary),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'GitHub · Publicar cambios',
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                _publishedBranch == null
-                    ? 'Conecta GitHub desde Conectores antes de publicar.'
-                    : 'Rama publicada: $_publishedBranch',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: palette.textSecondary, fontSize: 10),
-              ),
-            ],
-          ),
-        ),
-        OutlinedButton.icon(
-          onPressed: _hasChanges && !_githubActionBusy
-              ? _publishChangesToGitHub
-              : null,
-          icon: Icon(
-            _githubActionBusy ? LucideIcons.loaderCircle : LucideIcons.upload,
-            size: 15,
-          ),
-          label: Text(_githubActionBusy ? 'Publicando…' : 'Publicar rama'),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: palette.textSecondary,
-            side: BorderSide(color: palette.border),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-            textStyle: const TextStyle(fontSize: 11),
-          ),
-        ),
-      ],
-    ),
-  );
 
   Widget _buildMobileCodeWorkspace(AppPalette palette) {
     final selectedFile = _mobileSelectedFile;
@@ -2762,15 +3180,41 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ref.watch(appPaletteProvider);
-    final accountEmail = Supabase.instance.client.auth.currentUser?.email ?? '';
-    final previewState = ref.watch(coderPreviewProvider(widget.projectId));
     final desktop =
         Platform.isWindows || Platform.isLinux || _isDesktopCoder(context);
+    final userPalette = ref.watch(appPaletteProvider);
+    final palette = desktop ? AppPalette.of(AppThemeMode.light) : userPalette;
+    final accountEmail = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final previewState = ref.watch(coderPreviewProvider(widget.projectId));
     final phone = MediaQuery.sizeOf(context).width < 600;
     final voiceSupported = Platform.isAndroid || Platform.isLinux;
     final workHome = _messages.isEmpty && !_loadingMessages;
     final mobileWorkHome = workHome && !desktop;
+
+    final mobileDestinationTabs = <int>[
+      0,
+      if (_hasCompletedCoderTurn) 1,
+      if (_hasCompletedCoderTurn) 2,
+    ];
+    final mobileDestinations = <NavigationDestination>[
+      const NavigationDestination(
+        icon: Icon(LucideIcons.messagesSquare),
+        label: 'Chat',
+      ),
+      if (_hasCompletedCoderTurn)
+        const NavigationDestination(
+          icon: Icon(LucideIcons.code2),
+          label: 'Editor',
+        ),
+      if (_hasCompletedCoderTurn)
+        const NavigationDestination(
+          icon: Icon(LucideIcons.eye),
+          label: 'Preview',
+        ),
+    ];
+    final selectedMobileDestinationIndex = mobileDestinationTabs.indexOf(
+      _mobileCoderTab,
+    );
 
     return Theme(
       data: buildTheme(palette),
@@ -2813,7 +3257,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'PROJECT EXPLORER',
+                                      'Files',
                                       style: TextStyle(
                                         color: palette.textSecondary,
                                         fontSize: 9,
@@ -2848,7 +3292,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'ARCHIVOS',
+                                'Files',
                                 style: TextStyle(
                                   color: palette.textSecondary,
                                   fontSize: 10,
@@ -2999,164 +3443,168 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                   ),
                 ),
               ),
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          backgroundColor: palette.background,
-          centerTitle: mobileWorkHome,
-          leading: desktop
-              ? null
-              : IconButton(
-                  tooltip: AppLocale.t('project_files'),
-                  onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                  icon: const Icon(LucideIcons.panelLeft),
-                ),
-          title: phone
-              ? TextButton.icon(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const Icon(LucideIcons.arrowLeft, size: 19),
-                  label: Text(
-                    AppLocale.t('back_to_chats'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  style: TextButton.styleFrom(
-                    foregroundColor: palette.textPrimary,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                  ),
-                )
-              : mobileWorkHome
-              ? Container(
-                  height: 38,
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: palette.surfaceAlt,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 104,
-                        child: TextButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          child: Text(
-                            'Chat',
-                            style: TextStyle(
-                              color: palette.textSecondary,
-                              fontSize: 12,
+        appBar: desktop
+            ? null
+            : AppBar(
+                automaticallyImplyLeading: false,
+                backgroundColor: palette.background,
+                centerTitle: mobileWorkHome,
+                leading: desktop
+                    ? null
+                    : IconButton(
+                        tooltip: AppLocale.t('project_files'),
+                        onPressed: () =>
+                            _scaffoldKey.currentState?.openDrawer(),
+                        icon: const Icon(LucideIcons.menu),
+                      ),
+                title: phone
+                    ? TextButton.icon(
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(LucideIcons.arrowLeft, size: 19),
+                        label: Text(
+                          AppLocale.t('back_to_chats'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.textPrimary,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                        ),
+                      )
+                    : mobileWorkHome
+                    ? Container(
+                        height: 38,
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: palette.surfaceAlt,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 104,
+                              child: TextButton(
+                                onPressed: () =>
+                                    Navigator.of(context).maybePop(),
+                                child: Text(
+                                  'Chat',
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 104,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: palette.surface,
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              child: Text(
+                                'Coder',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.projectName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16),
+                          ),
+                          Text(
+                            '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                actions: phone
+                    ? [
+                        IconButton(
+                          tooltip: 'Diferencias',
+                          onPressed: _pendingChangeProposal != null
+                              ? _openChangesDiff
+                              : null,
+                          icon: const Icon(LucideIcons.gitCompareArrows),
+                        ),
+                        IconButton(
+                          tooltip: AppLocale.t('download_project_zip'),
+                          onPressed: _downloadProject,
+                          icon: const Icon(LucideIcons.cloudDownload),
+                        ),
+                      ]
+                    : mobileWorkHome
+                    ? [
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const PlansScreen(),
                             ),
                           ),
+                          icon: const Icon(LucideIcons.sparkles, size: 17),
+                          label: const Text('Gratis'),
                         ),
-                      ),
-                      Container(
-                        width: 104,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          borderRadius: BorderRadius.circular(22),
+                      ]
+                    : phone
+                    ? [
+                        IconButton(
+                          tooltip: AppLocale.t('project_files'),
+                          onPressed: () => _openMobileFiles(palette),
+                          icon: const Icon(LucideIcons.folderOpen),
                         ),
-                        child: Text(
-                          'Coder',
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        IconButton(
+                          tooltip: AppLocale.t('undo_changes'),
+                          onPressed: _hasChanges ? _undoChanges : null,
+                          icon: const Icon(LucideIcons.undo2),
+                        ),
+                      ]
+                    : [
+                        IconButton(
+                          tooltip: AppLocale.t('undo_changes'),
+                          onPressed: _hasChanges ? _undoChanges : null,
+                          icon: const Icon(LucideIcons.undo2),
+                        ),
+                        IconButton(
+                          tooltip: _showFiles
+                              ? AppLocale.t('hide_files')
+                              : AppLocale.t('show_files'),
+                          onPressed: () => setState(() {
+                            if (desktop) {
+                              _showDesktopExplorer = !_showDesktopExplorer;
+                            } else {
+                              _mobileCoderTab = 1;
+                              _showFiles = false;
+                            }
+                          }),
+                          icon: Icon(
+                            (desktop ? _showDesktopExplorer : _showFiles)
+                                ? LucideIcons.folderOpen
+                                : LucideIcons.folder,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.projectName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                    Text(
-                      '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  ],
-                ),
-          actions: phone
-              ? [
-                  IconButton(
-                    tooltip: 'Diferencias',
-                    onPressed: _pendingChangeProposal != null
-                        ? _openChangesDiff
-                        : null,
-                    icon: const Icon(LucideIcons.gitCompareArrows),
-                  ),
-                  IconButton(
-                    tooltip: AppLocale.t('download_project_zip'),
-                    onPressed: _downloadProject,
-                    icon: const Icon(LucideIcons.cloudDownload),
-                  ),
-                ]
-              : mobileWorkHome
-              ? [
-                  TextButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PlansScreen(),
-                      ),
-                    ),
-                    icon: const Icon(LucideIcons.sparkles, size: 17),
-                    label: const Text('Gratis'),
-                  ),
-                ]
-              : phone
-              ? [
-                  IconButton(
-                    tooltip: AppLocale.t('project_files'),
-                    onPressed: () => _openMobileFiles(palette),
-                    icon: const Icon(LucideIcons.folderOpen),
-                  ),
-                  IconButton(
-                    tooltip: AppLocale.t('undo_changes'),
-                    onPressed: _hasChanges ? _undoChanges : null,
-                    icon: const Icon(LucideIcons.undo2),
-                  ),
-                ]
-              : [
-                  IconButton(
-                    tooltip: AppLocale.t('undo_changes'),
-                    onPressed: _hasChanges ? _undoChanges : null,
-                    icon: const Icon(LucideIcons.undo2),
-                  ),
-                  IconButton(
-                    tooltip: _showFiles
-                        ? AppLocale.t('hide_files')
-                        : AppLocale.t('show_files'),
-                    onPressed: () => setState(() {
-                      if (desktop) {
-                        _showDesktopExplorer = !_showDesktopExplorer;
-                      } else {
-                        _mobileCoderTab = 1;
-                        _showFiles = false;
-                      }
-                    }),
-                    icon: Icon(
-                      (desktop ? _showDesktopExplorer : _showFiles)
-                          ? LucideIcons.folderOpen
-                          : LucideIcons.folder,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: AppLocale.t('download_project_zip'),
-                    onPressed: _downloadProject,
-                    icon: const Icon(LucideIcons.download),
-                  ),
-                ],
-        ),
+                        IconButton(
+                          tooltip: AppLocale.t('download_project_zip'),
+                          onPressed: _downloadProject,
+                          icon: const Icon(LucideIcons.download),
+                        ),
+                      ],
+              ),
         body: SafeArea(
           child: Listener(
             behavior: HitTestBehavior.translucent,
@@ -3166,7 +3614,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
             child: Column(
               children: [
                 if (desktop) _buildDesktopToolbar(palette),
-                if (desktop) _buildDesktopPublishBar(palette),
                 Expanded(
                   child: !desktop && _mobileCoderTab == 1
                       ? _buildMobileCodeWorkspace(palette)
@@ -3176,7 +3623,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                       ? _buildWorkHome(palette)
                       : Row(
                           children: [
-                            if (desktop) _buildDesktopActivityRail(palette),
                             if (desktop && _showDesktopExplorer)
                               SizedBox(
                                 width: 230,
@@ -3184,62 +3630,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                               ),
                             if (desktop && _showDesktopExplorer)
                               const SizedBox(width: 8),
-                            if (desktop)
-                              Expanded(
-                                flex: 15,
-                                child: Container(
-                                  clipBehavior: desktop
-                                      ? Clip.antiAlias
-                                      : Clip.none,
-                                  decoration: desktop
-                                      ? BoxDecoration(
-                                          color: palette.surface,
-                                          border: Border.all(
-                                            color: palette.border,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        )
-                                      : null,
-                                  child: _desktopSelectedFile == null
-                                      ? Container(
-                                          color: palette.background,
-                                          alignment: Alignment.center,
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                LucideIcons.fileCode2,
-                                                size: 30,
-                                                color: palette.textSecondary,
-                                              ),
-                                              const SizedBox(height: 12),
-                                              Text(
-                                                'Selecciona un archivo para editarlo',
-                                                style: TextStyle(
-                                                  color: palette.textSecondary,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        )
-                                      : CoderEditorScreen(
-                                          key: ValueKey(
-                                            _desktopSelectedFile!.id,
-                                          ),
-                                          projectId: widget.projectId,
-                                          projectName: widget.projectName,
-                                          file: _desktopSelectedFile!,
-                                          embedded: true,
-                                          onFileChanged: _updateDesktopFile,
-                                        ),
-                                ),
-                              ),
-                            if (desktop) const SizedBox(width: 8),
                             Expanded(
-                              flex: 8,
+                              flex: 5,
                               child: Container(
                                 clipBehavior: desktop
                                     ? Clip.antiAlias
@@ -3255,65 +3647,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                     : null,
                                 child: Column(
                                   children: [
-                                    if (desktop)
-                                      Container(
-                                        height: 54,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: palette.surface,
-                                          border: Border(
-                                            bottom: BorderSide(
-                                              color: palette.border,
-                                            ),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    'Conversación con Coder',
-                                                    style: TextStyle(
-                                                      color:
-                                                          palette.textPrimary,
-                                                      fontSize: 12,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    'Coder puede analizar y aplicar cambios en los archivos del proyecto.',
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color:
-                                                          palette.textSecondary,
-                                                      fontSize: 10,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Nuevo chat de Coder',
-                                              onPressed: _startNewCoderChat,
-                                              icon: const Icon(
-                                                LucideIcons.plus,
-                                                size: 18,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
                                     if (_showFiles && !desktop)
                                       Container(
                                         height: 196,
@@ -3448,9 +3781,11 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                                       : (!desktop ? 1 : 0)),
                                               itemBuilder: (context, index) {
                                                 if (index == _messages.length) {
-                                                  if (_isSending ||
-                                                      _loadingMessages) {
+                                                  if (_loadingMessages) {
                                                     return const _CoderThinking();
+                                                  }
+                                                  if (_isSending) {
+                                                    return const SizedBox.shrink();
                                                   }
 
                                                   return desktop
@@ -3480,29 +3815,40 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             ),
                                     ),
                                     if (_pendingAttachments.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                        ),
-                                        child: Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: Wrap(
-                                            spacing: 6,
+                                      SizedBox(
+                                        height: 50,
+                                        child: SingleChildScrollView(
+                                          scrollDirection: Axis.horizontal,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                          child: Row(
                                             children: _pendingAttachments.map((
                                               file,
                                             ) {
-                                              return InputChip(
-                                                avatar: const Icon(
-                                                  LucideIcons.fileText,
-                                                  size: 16,
+                                              return Padding(
+                                                padding: const EdgeInsets.only(
+                                                  right: 6,
                                                 ),
-                                                label: Text(file.name),
-                                                onDeleted: () {
-                                                  setState(
-                                                    () => _pendingAttachments
-                                                        .remove(file),
-                                                  );
-                                                },
+                                                child: InputChip(
+                                                  avatar: const Icon(
+                                                    LucideIcons.fileText,
+                                                    size: 16,
+                                                  ),
+                                                  label: Text(
+                                                    file.name,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                  onDeleted: () {
+                                                    if (!mounted) return;
+                                                    setState(
+                                                      () => _pendingAttachments
+                                                          .remove(file),
+                                                    );
+                                                  },
+                                                ),
                                               );
                                             }).toList(),
                                           ),
@@ -3536,8 +3882,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                               CrossAxisAlignment.end,
                                           children: [
                                             SizedBox(
-                                              width: 42,
-                                              height: 44,
+                                              width: 36,
+                                              height: 40,
                                               child: IconButton(
                                                 tooltip: 'Más herramientas',
                                                 onPressed: _isSending
@@ -3583,7 +3929,6 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                                         _messageController,
                                                     focusNode:
                                                         _messageFocusNode,
-                                                    enabled: !_isSending,
                                                     minLines: 1,
                                                     maxLines: 5,
                                                     textCapitalization:
@@ -3635,8 +3980,8 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                             ),
                                             if (!phone)
                                               SizedBox(
-                                                width: 42,
-                                                height: 44,
+                                                width: 36,
+                                                height: 40,
                                                 child: IconButton(
                                                   tooltip: _isListening
                                                       ? AppLocale.t(
@@ -3689,12 +4034,12 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                                             ),
                                                       style: IconButton.styleFrom(
                                                         minimumSize: const Size(
-                                                          42,
-                                                          42,
+                                                          38,
+                                                          38,
                                                         ),
                                                         fixedSize: const Size(
-                                                          42,
-                                                          42,
+                                                          38,
+                                                          38,
                                                         ),
                                                         padding:
                                                             EdgeInsets.zero,
@@ -3840,6 +4185,75 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                 ),
                               ),
                             ),
+                            if (desktop &&
+                                _showDesktopEditor &&
+                                _hasCompletedCoderTurn &&
+                                !_isSending)
+                              const SizedBox(width: 8),
+                            if (desktop &&
+                                _showDesktopEditor &&
+                                _hasCompletedCoderTurn &&
+                                !_isSending)
+                              Expanded(
+                                flex: 3,
+                                child: Container(
+                                  clipBehavior: desktop
+                                      ? Clip.antiAlias
+                                      : Clip.none,
+                                  decoration: desktop
+                                      ? BoxDecoration(
+                                          color: palette.surface,
+                                          border: Border.all(
+                                            color: palette.border,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        )
+                                      : null,
+                                  child: _desktopSelectedFile == null
+                                      ? Container(
+                                          color: palette.background,
+                                          alignment: Alignment.center,
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.fileCode2,
+                                                size: 30,
+                                                color: palette.textSecondary,
+                                              ),
+                                              const SizedBox(height: 12),
+                                              Text(
+                                                'Selecciona un archivo para editarlo',
+                                                style: TextStyle(
+                                                  color: palette.textSecondary,
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : CoderEditorScreen(
+                                          key: ValueKey(
+                                            _desktopSelectedFile!.id,
+                                          ),
+                                          projectId: widget.projectId,
+                                          projectName: widget.projectName,
+                                          file: _desktopSelectedFile!,
+                                          embedded: true,
+                                          onFileChanged: _updateDesktopFile,
+                                          onPreviewRequested: _openPreview,
+                                          onDiffRequested:
+                                              _pendingChangeProposal == null
+                                              ? null
+                                              : _openChangesDiff,
+                                          onTerminalRequested:
+                                              _openLocalTerminal,
+                                          showWorkspaceTabs: true,
+                                        ),
+                                ),
+                              ),
                             if (desktop) const SizedBox(width: 20),
                           ],
                         ),
@@ -3861,25 +4275,16 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                 ),
                 child: NavigationBar(
                   height: 62,
-                  selectedIndex: _mobileCoderTab,
+                  selectedIndex: selectedMobileDestinationIndex < 0
+                      ? 0
+                      : selectedMobileDestinationIndex,
                   onDestinationSelected: (index) {
                     FocusScope.of(context).unfocus();
-                    setState(() => _mobileCoderTab = index);
+                    setState(
+                      () => _mobileCoderTab = mobileDestinationTabs[index],
+                    );
                   },
-                  destinations: const [
-                    NavigationDestination(
-                      icon: Icon(LucideIcons.messagesSquare),
-                      label: 'Chat',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(LucideIcons.code2),
-                      label: 'Código',
-                    ),
-                    NavigationDestination(
-                      icon: Icon(LucideIcons.eye),
-                      label: 'Vista previa',
-                    ),
-                  ],
+                  destinations: mobileDestinations,
                 ),
               ),
       ),

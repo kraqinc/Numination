@@ -26,6 +26,7 @@ import 'package:highlight/languages/yaml.dart' as lang_yaml;
 import 'package:lucide_flutter/lucide_flutter.dart';
 
 import '../../core/api.dart';
+import '../../core/theme.dart';
 import '../../core/models.dart';
 import '../../core/theme_controller.dart';
 import '../widgets/numi_loading_animation.dart';
@@ -49,6 +50,10 @@ class CoderEditorScreen extends ConsumerStatefulWidget {
     required this.file,
     this.onFileChanged,
     this.embedded = false,
+    this.onPreviewRequested,
+    this.onDiffRequested,
+    this.onTerminalRequested,
+    this.showWorkspaceTabs = false,
   });
 
   final String projectId;
@@ -56,12 +61,17 @@ class CoderEditorScreen extends ConsumerStatefulWidget {
   final FileItem file;
   final ValueChanged<FileItem>? onFileChanged;
   final bool embedded;
+  final Future<void> Function()? onPreviewRequested;
+  final Future<void> Function()? onDiffRequested;
+  final Future<void> Function()? onTerminalRequested;
+  final bool showWorkspaceTabs;
 
   @override
   ConsumerState<CoderEditorScreen> createState() => _CoderEditorScreenState();
 }
 
 class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
+  int _embeddedTab = 0;
   late final CodeController _controller;
   late final UndoHistoryController _undoController;
   late final FocusNode _editorFocusNode;
@@ -443,9 +453,48 @@ class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
     ).showSnackBar(const SnackBar(content: Text('Código copiado')));
   }
 
+  Widget _embeddedWorkspaceTab(
+    AppPalette palette,
+    String label,
+    int index,
+    IconData icon,
+    Future<void> Function()? action,
+  ) {
+    final selected = _embeddedTab == index;
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: TextButton.icon(
+        onPressed: action == null && index != 0
+            ? null
+            : () async {
+                setState(() => _embeddedTab = index);
+                if (action != null) await action();
+                if (mounted && index != 0) setState(() => _embeddedTab = 0);
+              },
+        icon: Icon(icon, size: 15),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          foregroundColor: selected
+              ? palette.textPrimary
+              : palette.textSecondary,
+          backgroundColor: selected ? palette.surfaceAlt : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(0, 32),
+          textStyle: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final palette = ref.watch(appPaletteProvider);
+    final palette = widget.showWorkspaceTabs
+        ? AppPalette.of(AppThemeMode.light)
+        : ref.watch(appPaletteProvider);
     final syntaxTheme = palette.isDark ? monokaiSublimeTheme : githubTheme;
 
     return PopScope<CoderEditorResult>(
@@ -562,6 +611,64 @@ class _CoderEditorScreenState extends ConsumerState<CoderEditorScreen> {
         body: SafeArea(
           child: Column(
             children: [
+              if (widget.showWorkspaceTabs)
+                Container(
+                  height: 40,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: palette.surface,
+                    border: Border(bottom: BorderSide(color: palette.border)),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _embeddedWorkspaceTab(
+                          palette,
+                          'Code',
+                          0,
+                          LucideIcons.code2,
+                          null,
+                        ),
+                        _embeddedWorkspaceTab(
+                          palette,
+                          'Preview',
+                          1,
+                          LucideIcons.monitorPlay,
+                          widget.onPreviewRequested,
+                        ),
+                        _embeddedWorkspaceTab(
+                          palette,
+                          'Diff',
+                          2,
+                          LucideIcons.gitCompareArrows,
+                          widget.onDiffRequested,
+                        ),
+                        _embeddedWorkspaceTab(
+                          palette,
+                          'Terminal',
+                          3,
+                          LucideIcons.terminal,
+                          widget.onTerminalRequested,
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 150,
+                          child: Text(
+                            widget.file.path,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Container(
                 height: 42,
                 padding: const EdgeInsets.symmetric(horizontal: 12),

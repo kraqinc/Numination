@@ -8566,6 +8566,57 @@ async function handleAI(
   const rateLimitResponse = workerJobContext ? null : await rateLimited(req, user.sub);
   if (rateLimitResponse) return rateLimitResponse;
 
+  if (req.method === "GET" && path === "/ai/jobs") {
+    const url = new URL(req.url);
+    const projectId = url.searchParams.get("projectId")?.trim() ?? "";
+    const requestedLimit = Number.parseInt(url.searchParams.get("limit") ?? "24", 10);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(50, Math.max(1, requestedLimit))
+      : 24;
+
+    // Project ownership is checked before querying the admin client.
+    if (!projectId || !(await projectOwned(user.sub, projectId))) {
+      return error("Proyecto no encontrado o no autorizado", 404);
+    }
+
+    const { data: jobs, error: jobsError } = await admin
+      .from("numination_ai_jobs")
+      .select("id,job_type,payload,chat_id,status,attempts,error_code,error_message,created_at,updated_at,started_at,completed_at")
+      .eq("user_id", user.sub)
+      .eq("project_id", projectId)
+      .eq("job_type", "ai.coder")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    if (jobsError) throw jobsError;
+
+    return json({
+      success: true,
+      items: (jobs ?? []).map((job) => {
+        const payload = job.payload && typeof job.payload === "object" && !Array.isArray(job.payload)
+          ? job.payload as Record<string, unknown>
+          : {};
+        const prompt = typeof payload.prompt === "string"
+          ? payload.prompt.replace(/\s+/g, " ").trim()
+          : "";
+        return {
+          id: job.id,
+          type: job.job_type,
+          chatId: job.chat_id,
+          title: prompt.slice(0, 140) || "Tarea Coder",
+          status: job.status,
+          attempts: job.attempts,
+          error: job.status === "failed"
+            ? { code: job.error_code ?? "AI_JOB_FAILED", message: job.error_message ?? "La tarea no pudo completarse." }
+            : null,
+          createdAt: job.created_at,
+          startedAt: job.started_at,
+          completedAt: job.completed_at,
+          updatedAt: job.updated_at,
+        };
+      }),
+    });
+  }
+
   if (req.method === "GET" && path.startsWith("/ai/jobs/")) {
     const jobId = path.slice("/ai/jobs/".length);
     if (!/^[0-9a-f-]{36}$/i.test(jobId)) return error("Identificador de trabajo inválido.", 400);
@@ -11656,6 +11707,31 @@ if (
   // MESSAGE FEEDBACK
   // ----------------------------------------------------------
 
+  if (req.method === "POST" && path.startsWith("/messages/") && path.endsWith("/edit")) {
+    const rawMessageId = path.slice("/messages/".length, -"/edit".length);
+    let messageId: string;
+    try { messageId = decodeURIComponent(rawMessageId); }
+    catch { return error("Identificador de mensaje inválido.", 400); }
+    if (!messageId || messageId.length > 255) return error("Identificador de mensaje inválido.", 400);
+    const body = await readJson(req);
+    const validated = z.object({ content: z.string().trim().min(1).max(10000) }).safeParse(body);
+    if (!validated.success) return error("El mensaje debe contener entre 1 y 10.000 caracteres.", 400);
+    const { data: message, error: messageError } = await admin
+      .from("Message").select("id,chatId,role").eq("id", messageId).maybeSingle();
+    if (messageError) throw messageError;
+    if (!message || message.role !== "user") return error("Mensaje de usuario no encontrado.", 404);
+    const { data: chat, error: chatError } = await admin
+      .from("Chat").select("id,userId").eq("id", message.chatId).eq("userId", user.sub).maybeSingle();
+    if (chatError) throw chatError;
+    if (!chat) return error("No tienes permiso para editar este mensaje.", 404);
+    const { data: updated, error: updateError } = await admin
+      .from("Message").update({ content: validated.data.content })
+      .eq("id", messageId).eq("chatId", message.chatId).eq("role", "user")
+      .select("id,chatId,role,content,createdAt").single();
+    if (updateError) throw updateError;
+    return json({ success: true, message: updated, regenerated: false });
+  }
+
   if (path === "/feedback" && req.method === "POST") {
     const body = await readJson(req);
     const validated = z.object({
@@ -11692,19 +11768,19 @@ if (
     if (chatError) throw chatError;
     if (!chat) return error("Mensaje no autorizado.", 404);
 
-    const { data: feedback, error: feedbackError } = await admin
-      .from("MessageFeedback")
-      .insert({
-        userId: user.sub,
-        messageId,
-        chatId: message.chatId,
-        kind,
-        note: note ?? null,
-      })
-      .select("id,kind,createdAt")
-      .single();
-
+    const { data: feedbackRows, error: feedbackError } = await admin.rpc(
+      "upsert_message_feedback",
+      {
+        p_user_id: user.sub,
+        p_message_id: messageId,
+        p_chat_id: message.chatId,
+        p_kind: kind,
+        p_note: note ?? null,
+      },
+    );
     if (feedbackError) throw feedbackError;
+    const feedback = Array.isArray(feedbackRows) ? feedbackRows[0] : feedbackRows;
+    if (!feedback?.id) throw new Error("No se pudo confirmar la valoración guardada.");
 
     // In-app notifications for positive and negative votes.
     const { data: owners, error: ownersError } = await admin
@@ -11831,8 +11907,9 @@ if (
     return json({
       success: true,
       feedbackId: String(feedback.id),
+      updated: feedback.inserted !== true,
       emailSent,
-    }, 201);
+    }, feedback.inserted === true ? 201 : 200);
   }
   return null;
 }

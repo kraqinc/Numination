@@ -58,6 +58,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
   late bool _speechReady;
   bool _active = true;
   bool _turnInProgress = false;
+  bool _listenStartInProgress = false;
   Future<void>? _outputInitialization;
   bool _outputReady = false;
 
@@ -89,6 +90,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       rethrow;
     }
   }
+
   String _draft = '';
   String? _errorMessage;
   double _soundLevel = 0;
@@ -146,29 +148,30 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
   }
 
   Future<void> _startListening() async {
-    if (!mounted || !_active || _muted || _turnInProgress) return;
-    if (!_speechReady) {
-      setState(() => _phase = _VoicePhase.connecting);
-      try {
-        _speechReady = await widget.onInitializeSpeech?.call() ?? false;
-      } catch (_) {
-        _speechReady = false;
-      }
-      if (!mounted || !_active) return;
-      if (!_speechReady) {
-        setState(() {
-          _phase = _VoicePhase.error;
-          _errorMessage =
-              'No se pudo activar el reconocimiento. Revisa los permisos del micrófono.';
-        });
-        return;
-      }
-    }
-    _resultFallbackTimer?.cancel();
-    _draft = '';
-    _errorMessage = null;
-    setState(() => _phase = _VoicePhase.connecting);
+    if (!mounted || !_active || _muted || _turnInProgress || _listenStartInProgress) return;
+    _listenStartInProgress = true;
     try {
+      if (!_speechReady) {
+        setState(() => _phase = _VoicePhase.connecting);
+        try {
+          _speechReady = await widget.onInitializeSpeech?.call() ?? false;
+        } catch (_) {
+          _speechReady = false;
+        }
+        if (!mounted || !_active) return;
+        if (!_speechReady) {
+          setState(() {
+            _phase = _VoicePhase.error;
+            _errorMessage =
+                'No se pudo activar el reconocimiento. Revisa los permisos del micrófono.';
+          });
+          return;
+        }
+      }
+      _resultFallbackTimer?.cancel();
+      _draft = '';
+      _errorMessage = null;
+      setState(() => _phase = _VoicePhase.connecting);
       final started = await widget.speech.listen(
         onResult: _handleSpeechResult,
         onSoundLevelChange: (level) => _soundLevel = level,
@@ -187,7 +190,11 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
         setState(() => _phase = _VoicePhase.listening);
       }
     } catch (_) {
-      _showError('No se pudo activar el micrófono. Revisa sus permisos.');
+      if (mounted && _active) {
+        _showError('No se pudo activar el micrófono. Revisa sus permisos e inténtalo de nuevo.');
+      }
+    } finally {
+      _listenStartInProgress = false;
     }
   }
 
@@ -258,7 +265,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
         _transcript.add(_VoiceLine(answer, false));
         _phase = _VoicePhase.speaking;
       });
-      await _speak(answer, operation);
+      await _speak(_plainTextForSpeech(answer), operation);
     } catch (_) {
       if (!mounted || !_active || operation != _operation) return;
       setState(() {
@@ -277,6 +284,22 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
         }
       }
     }
+  }
+
+  String _plainTextForSpeech(String source) {
+    var value = source.replaceAll('\r\n', '\n');
+    // No leer código ni la sintaxis visual de Markdown en voz alta.
+    value = value.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
+    value = value.replaceAll(RegExp(r'`([^`]+)`'), r'$1');
+    value = value.replaceAll(RegExp(r'!\[([^\]]*)\]\([^)]+\)'), r'$1');
+    value = value.replaceAll(RegExp(r'\[([^\]]+)\]\((?:https?://)[^)]+\)'), r'$1');
+    value = value.replaceAll(RegExp(r'^\s{0,3}#{1,6}\s*', multiLine: true), '');
+    value = value.replaceAll(RegExp(r'^\s*[-*+]\s+', multiLine: true), '');
+    value = value.replaceAll(RegExp(r'^\s*\d+[.)]\s+', multiLine: true), '');
+    value = value.replaceAll(RegExp(r'\*\*|__|~~|(?<!\*)\*(?!\*)|(?<!_)_(?!_)'), '');
+    value = value.replaceAll(RegExp(r'[ \t]+'), ' ');
+    value = value.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    return value.trim();
   }
 
   Future<void> _speak(String text, int operation) async {
@@ -358,6 +381,7 @@ class NumiVoiceScreenState extends ConsumerState<NumiVoiceScreen>
       await _startListening();
     }
   }
+
   void _showError(String message) {
     if (!mounted) return;
     setState(() {

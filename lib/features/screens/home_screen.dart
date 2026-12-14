@@ -35,7 +35,7 @@ import 'notification_screen.dart';
 import 'connectors_screen.dart';
 import 'ghost_chat.dart';
 import 'plans_screen.dart';
-import 'numi_voice_screen.dart';
+import 'numi_voice_live_screen.dart';
 import '../widgets/numi_loading_animation.dart';
 
 class ChatPlace {
@@ -229,6 +229,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool _isLoadingHistory = false;
   int _chatLoadRevision = 0;
   String? _animatedAssistantMessageId;
+  String? _editingMessageId;
+  bool _savingMessageEdit = false;
 
   AppUser? _profile;
   int _chatRevision = 0;
@@ -898,7 +900,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     super.dispose();
   }
 
-  void _toggleMode(String modeId) {
+  String? _coderHandoffPromptForResponse(int responseIndex) {
+    if (_modeId == 'coder' ||
+        responseIndex <= 0 ||
+        responseIndex >= _messages.length) {
+      return null;
+    }
+    final request = _messages[responseIndex - 1];
+    if (!request.fromUser || request.text.trim().isEmpty) return null;
+    return _looksLikeCodingRequest(request.text) ? request.text.trim() : null;
+  }
+
+  bool _looksLikeCodingRequest(String prompt) {
+    final value = prompt.toLowerCase();
+    final hasAction = RegExp(
+      r'\b(crea|crear|haz|hazme|hacer|construye|construir|implementa|implementar|desarrolla|desarrollar|escribe|escribir|genera|generar|programa|programar|corrige|corregir|arregla|arreglar|depura|debug|refactoriza|refactorizar|modifica|modificar|añade|agrega|configura|monta|arma|revisa|analiza|optimiza|create|make|build|develop|implement|write|generate|fix|refactor|review|analyze|optimize|add|update|configure)\b',
+    ).hasMatch(value);
+    final hasProgrammingContext = RegExp(
+      r'\b(c[oó]digo|programa|programaci[oó]n|software|aplicaci[oó]n|app|bot|chatbot|web|sitio|p[aá]gina|script|componente|api|backend|frontend|base de datos|interfaz|repositorio|proyecto|proyectos|repo|dashboard|m[oó]dulo|funci[oó]n|endpoint|clase|website|site|code|coding|programming|application|project|projects|database|component|interface|repository|dashboard|module|function|endpoint|class|server|client|feature|flutter|dart|react|next\.?js|javascript|typescript|python|node\.?js|java|kotlin|swift|sql|html|css|rust|golang|c\+\+)\b',
+    ).hasMatch(value);
+    return hasAction && hasProgrammingContext;
+  }
+
+  void _toggleMode(String modeId, [String? initialPrompt]) {
     if (modeId == 'coder') {
       _generationToken?.cancel();
       _chatLoadRevision++;
@@ -918,7 +942,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       Navigator.of(context)
           .push<void>(
             MaterialPageRoute<void>(
-              builder: (_) => const projects.ProjectsScreen(),
+              builder: (_) =>
+                  projects.ProjectsScreen(initialPrompt: initialPrompt),
             ),
           )
           .then((_) {
@@ -1177,79 +1202,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
-  Future<void> _openMobileChatHistory() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _MobileChatHistorySheet(
-        onNewChat: _startNewChat,
-        onSelectChat: _openChat,
-      ),
-    );
-  }
-
   void _openGhostChat() {
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const GhostChatScreen()));
   }
 
-  Future<String?> _sendVoicePrompt(String prompt) async {
-    if (_isSending) {
-      throw StateError('Espera a que termine la respuesta actual.');
+  Future<void> _openNumiVoice() async {
+    var chatId = _activeChatId;
+
+    if (chatId == null || chatId.isEmpty) {
+      try {
+        final response = await ApiClient.post('/chats', {
+          'title': 'Conversación de voz',
+          'mode': 'chat',
+        });
+
+        final data = ApiClient.decode(response) as Map<String, dynamic>;
+        final chat = Map<String, dynamic>.from(data['chat'] as Map);
+        final createdChatId = chat['id']?.toString();
+
+        if (createdChatId == null || createdChatId.isEmpty) {
+          throw StateError('No se pudo crear la conversación de voz.');
+        }
+
+        chatId = createdChatId;
+
+        if (mounted) {
+          setState(() => _activeChatId = createdChatId);
+        }
+      } catch (error) {
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo iniciar Numi Voice: $error')),
+        );
+        return;
+      }
     }
 
-    final firstNewMessage = _messages.length;
-    final previousComposerValue = _messageController.value;
-    _messageController.value = TextEditingValue(
-      text: prompt,
-      selection: TextSelection.collapsed(offset: prompt.length),
-    );
-
-    await _sendMessage();
-
-    if (!mounted) return null;
-    final newResponses = _messages
-        .skip(firstNewMessage)
-        .where((message) => !message.fromUser && message.text.trim().isNotEmpty)
-        .toList(growable: false);
-    final response = newResponses.isEmpty
-        ? null
-        : newResponses.last.text.trim();
-    _messageController.value = previousComposerValue;
-
-    if (response == null || response.isEmpty) return null;
-    if (response.contains(AppErrorMessages.streamInterrupted)) return null;
-    return response;
-  }
-
-  Future<void> _openNumiVoice() async {
-    if (!_speechAvailable) await _initSpeech();
     if (!mounted) return;
+
+    final voiceChatId = chatId;
+    if (voiceChatId.isEmpty) return;
 
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => NumiVoiceScreen(
-          speech: _speech,
-          speechAvailable: _speechAvailable,
-          onInitializeSpeech: () async {
-            await _initSpeech();
-            return _speechAvailable;
-          },
-          localeId: Platform.isLinux ? 'es_CO' : _speechLocaleId,
-          onSendPrompt: _sendVoicePrompt,
-          onCancelResponse: _cancelGeneration,
-          onSpeechHandlersChanged: (status, error) {
-            _voiceSpeechStatusHandler = status;
-            _voiceSpeechErrorHandler = error;
-          },
-        ),
+        builder: (_) => NumiVoiceLiveScreen(chatId: voiceChatId),
       ),
     );
-    _voiceSpeechStatusHandler = null;
-    _voiceSpeechErrorHandler = null;
+
+    if (!mounted) return;
+
+    try {
+      final response = await ApiClient.get('/chats');
+      final data = ApiClient.decode(response) as Map<String, dynamic>;
+
+      final sessions = (data['chats'] as List? ?? [])
+          .whereType<Map>()
+          .map((row) => ChatSession.fromJson(Map<String, dynamic>.from(row)))
+          .toList(growable: false);
+
+      for (final session in sessions) {
+        if (session.id == voiceChatId) {
+          await _openChat(session);
+          break;
+        }
+      }
+    } catch (_) {
+      // Las transcripciones permanecen guardadas en el servidor.
+    }
   }
 
   void _openNotifications() {
@@ -1473,6 +1495,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final text = _messageController.text.trim();
     final attachments = List<PendingAttachment>.from(_pendingAttachments);
 
+    if (_editingMessageId != null) {
+      if (_savingMessageEdit || _isSending) return;
+      await _saveMessageEdit();
+      return;
+    }
     if ((text.isEmpty && attachments.isEmpty) || _isSending) return;
 
     if (_hasNoCredits) {
@@ -1707,7 +1734,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   text: responseText,
                   fromUser: false,
                   chatId: chatId,
-                  activities: List<Map<String, dynamic>>.from(_currentActivities),
+                  activities: List<Map<String, dynamic>>.from(
+                    _currentActivities,
+                  ),
                   sources: responseSources,
                 );
               }
@@ -2001,15 +2030,80 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   void _editMessage(ChatMessage message) {
+    final messageId = message.id;
+    if (!message.fromUser || messageId == null || messageId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Este mensaje todavía no se puede editar.'),
+        ),
+      );
+      return;
+    }
     setState(() {
-      _messageController.text = message.text;
-
-      _messageController.selection = TextSelection.fromPosition(
-        TextPosition(offset: _messageController.text.length),
+      _editingMessageId = messageId;
+      _messageController.value = TextEditingValue(
+        text: message.text,
+        selection: TextSelection.collapsed(offset: message.text.length),
       );
     });
-
     _messageFocusNode.requestFocus();
+  }
+
+  Future<void> _saveMessageEdit() async {
+    final messageId = _editingMessageId;
+    final content = _messageController.text.trim();
+    if (messageId == null || _savingMessageEdit) return;
+    if (content.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('El mensaje no puede quedar vacío.')),
+      );
+      return;
+    }
+    setState(() => _savingMessageEdit = true);
+    try {
+      final response = await ApiClient.post(
+        '/messages/${Uri.encodeComponent(messageId)}/edit',
+        {'content': content},
+      );
+      final result = ApiClient.decode(response) as Map<String, dynamic>;
+      if (result['success'] != true) {
+        throw StateError('El servidor no confirmó la edición.');
+      }
+      if (!mounted) return;
+      setState(() {
+        final index = _messages.indexWhere((item) => item.id == messageId);
+        if (index >= 0) {
+          final old = _messages[index];
+          _messages[index] = ChatMessage(
+            text: content,
+            fromUser: true,
+            id: old.id,
+            chatId: old.chatId,
+          );
+        }
+        _editingMessageId = null;
+        _messageController.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mensaje editado. No se generó otra respuesta.'),
+        ),
+      );
+    } on ApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo editar el mensaje: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingMessageEdit = false);
+    }
   }
 
   Future<void> _openGeneratedImage(ChatMessage message) async {
@@ -2323,8 +2417,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                       }
 
                                       final message = _messages[index];
+                                      final coderPrompt = message.fromUser
+                                          ? null
+                                          : _coderHandoffPromptForResponse(
+                                              index,
+                                            );
                                       return _MessageBubble(
                                         message: message,
+                                        coderHandoffPrompt: coderPrompt,
+                                        onOpenCoder: (prompt) =>
+                                            _toggleMode('coder', prompt),
                                         showActivityDisclosure: !_isSending,
                                         animateCharacters:
                                             !message.fromUser &&
@@ -2634,293 +2736,6 @@ class _TopBar extends ConsumerWidget {
   }
 }
 
-class _MobileChatHistorySheet extends ConsumerStatefulWidget {
-  const _MobileChatHistorySheet({
-    required this.onNewChat,
-    required this.onSelectChat,
-  });
-
-  final VoidCallback onNewChat;
-  final ValueChanged<ChatSession> onSelectChat;
-
-  @override
-  ConsumerState<_MobileChatHistorySheet> createState() =>
-      _MobileChatHistorySheetState();
-}
-
-class _MobileChatHistorySheetState
-    extends ConsumerState<_MobileChatHistorySheet> {
-  final _searchController = TextEditingController();
-  List<ChatSession> _chats = const [];
-  bool _loading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadChats();
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadChats() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final response = await ApiClient.get('/chats');
-      final data = ApiClient.decode(response) as Map<String, dynamic>;
-      final chats =
-          (data['chats'] as List? ?? [])
-              .whereType<Map>()
-              .map(
-                (row) => ChatSession.fromJson(Map<String, dynamic>.from(row)),
-              )
-              .where((chat) => !chat.isGhost)
-              .toList()
-            ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      if (!mounted) return;
-      setState(() {
-        _chats = chats;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = AppErrorMessages.fromException(
-          error,
-          fallback: AppErrorMessages.historyLoadFailed,
-        );
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ref.watch(appPaletteProvider);
-    final english = AppErrorMessages.isEnglish;
-    final query = _searchController.text.trim().toLowerCase();
-    final chats = _chats
-        .where(
-          (chat) => query.isEmpty || chat.title.toLowerCase().contains(query),
-        )
-        .toList();
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-
-    return Container(
-      height: MediaQuery.sizeOf(context).height * 0.84,
-      padding: EdgeInsets.fromLTRB(20, 10, 20, 16 + bottomInset),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        border: Border.all(color: palette.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: palette.textSecondary.withValues(alpha: 0.36),
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  english ? 'Your chats' : 'Tus chats',
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.45,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: english ? 'Refresh' : 'Actualizar',
-                onPressed: _loading ? null : _loadChats,
-                icon: Icon(LucideIcons.refreshCw, color: palette.textSecondary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _searchController,
-            onChanged: (_) => setState(() {}),
-            style: TextStyle(color: palette.textPrimary),
-            decoration: InputDecoration(
-              hintText: english
-                  ? 'Search conversations'
-                  : 'Buscar conversaciones',
-              prefixIcon: Icon(
-                LucideIcons.search,
-                color: palette.textSecondary,
-              ),
-              filled: true,
-              fillColor: palette.surfaceAlt,
-              contentPadding: const EdgeInsets.symmetric(vertical: 13),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide: BorderSide(color: palette.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide: BorderSide(color: palette.border),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () {
-                Navigator.of(context).pop();
-                widget.onNewChat();
-              },
-              icon: const Icon(LucideIcons.squarePen, size: 18),
-              label: Text(english ? 'New chat' : 'Nuevo chat'),
-              style: FilledButton.styleFrom(
-                backgroundColor: palette.accent,
-                foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            english ? 'RECENTS' : 'RECIENTES',
-            style: TextStyle(
-              color: palette.textSecondary,
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.15,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _loading
-                ? Center(
-                    child: CircularProgressIndicator(color: palette.accent),
-                  )
-                : _error != null
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: palette.textSecondary),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
-                          onPressed: _loadChats,
-                          icon: const Icon(LucideIcons.refreshCw, size: 16),
-                          label: Text(english ? 'Try again' : 'Reintentar'),
-                        ),
-                      ],
-                    ),
-                  )
-                : chats.isEmpty
-                ? Center(
-                    child: Text(
-                      query.isEmpty
-                          ? (english
-                                ? 'Your conversations will appear here.'
-                                : 'Tus conversaciones aparecerán aquí.')
-                          : (english
-                                ? 'No matches found.'
-                                : 'No hay chats que coincidan.'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    itemCount: chats.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 3),
-                    itemBuilder: (context, index) {
-                      final chat = chats[index];
-                      return ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 2,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: palette.surfaceAlt,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            chat.mode == 'coder'
-                                ? LucideIcons.code2
-                                : LucideIcons.messageCircle,
-                            size: 18,
-                            color: palette.textSecondary,
-                          ),
-                        ),
-                        title: Text(
-                          chat.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          chat.mode == 'coder'
-                              ? 'Coder'
-                              : (english ? 'Chat' : 'Chat'),
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontSize: 11,
-                          ),
-                        ),
-                        trailing: Icon(
-                          LucideIcons.chevronRight,
-                          size: 17,
-                          color: palette.textSecondary,
-                        ),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          widget.onSelectChat(chat);
-                        },
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _MemorySavedWidget extends StatelessWidget {
   const _MemorySavedWidget({required this.title, this.content});
 
@@ -3002,6 +2817,8 @@ class _MemorySavedWidget extends StatelessWidget {
 class _MessageBubble extends ConsumerWidget {
   const _MessageBubble({
     required this.message,
+    this.coderHandoffPrompt,
+    required this.onOpenCoder,
     this.animateCharacters = false,
     this.showActivityDisclosure = true,
     required this.onCopy,
@@ -3011,6 +2828,8 @@ class _MessageBubble extends ConsumerWidget {
   });
 
   final ChatMessage message;
+  final String? coderHandoffPrompt;
+  final ValueChanged<String> onOpenCoder;
   final bool animateCharacters;
   final bool showActivityDisclosure;
   final ValueChanged<ChatMessage> onCopy;
@@ -3146,6 +2965,81 @@ class _MessageBubble extends ConsumerWidget {
                   animateCharacters: animateCharacters,
                 ),
               ),
+            if (!isUser && coderHandoffPrompt != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: palette.surface,
+                    border: Border.all(color: palette.border),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.035),
+                        blurRadius: 18,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: palette.accent.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              LucideIcons.code2,
+                              color: palette.accent,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Continuar en Numination Coder',
+                                  style: TextStyle(
+                                    color: palette.textPrimary,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Workspace de desarrollo con archivos, editor, Diff y terminal.',
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.icon(
+                          onPressed: () => onOpenCoder(coderHandoffPrompt!),
+                          icon: const Icon(LucideIcons.arrowUpRight, size: 16),
+                          label: const Text('Abrir en Coder'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (!isUser && message.places.isNotEmpty) ...[
               const SizedBox(height: 8),
               ...message.places.map((place) => _PlacePreviewCard(place: place)),
@@ -3154,38 +3048,44 @@ class _MessageBubble extends ConsumerWidget {
               const SizedBox(height: 8),
               ChatSources(sources: message.sources, palette: palette),
             ],
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isUser)
+            if ((isUser && message.text.trim().isNotEmpty) ||
+                (!isUser &&
+                    (message.text.trim().isNotEmpty ||
+                        (message.imageUrl?.isNotEmpty ?? false))))
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isUser)
+                    IconButton(
+                      tooltip: 'Editar mensaje',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onEdit(message),
+                      icon: const Icon(LucideIcons.pencil, size: 17),
+                    ),
                   IconButton(
-                    tooltip: 'Editar mensaje',
+                    tooltip: 'Copiar mensaje',
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => onEdit(message),
-                    icon: const Icon(LucideIcons.pencil, size: 17),
+                    onPressed: () => onCopy(message),
+                    icon: const Icon(LucideIcons.copy, size: 17),
                   ),
-                IconButton(
-                  tooltip: 'Copiar mensaje',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => onCopy(message),
-                  icon: const Icon(LucideIcons.copy, size: 17),
-                ),
-                if (!isUser) ...[
-                  IconButton(
-                    tooltip: 'Me gustó esta respuesta',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => onFeedback(message, 'positive'),
-                    icon: const Icon(LucideIcons.thumbsUp, size: 17),
-                  ),
-                  IconButton(
-                    tooltip: 'No me ayudó',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => onFeedback(message, 'negative'),
-                    icon: const Icon(LucideIcons.thumbsDown, size: 17),
-                  ),
+                  if (!isUser &&
+                      message.id != null &&
+                      message.id!.isNotEmpty) ...[
+                    IconButton(
+                      tooltip: 'Me gustó esta respuesta',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onFeedback(message, 'positive'),
+                      icon: const Icon(LucideIcons.thumbsUp, size: 17),
+                    ),
+                    IconButton(
+                      tooltip: 'No me ayudó',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onFeedback(message, 'negative'),
+                      icon: const Icon(LucideIcons.thumbsDown, size: 17),
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
           ],
         ),
       ),

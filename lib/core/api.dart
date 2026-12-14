@@ -524,6 +524,118 @@ class ApiClient {
     return _postQueued(path, body, token: token, maxWait: maxWait);
   }
 
+  /// Encola Coder y entrega el texto parcial real que publica la API mientras el worker genera.
+  static Stream<Map<String, dynamic>> postQueuedProgress(
+    String path,
+    Map<String, dynamic> body,
+    ApiCancelToken token, {
+    Duration maxWait = const Duration(minutes: 10),
+    Duration pollInterval = const Duration(milliseconds: 800),
+  }) async* {
+    _invalidateModuleGetCacheForMutation(path);
+    if (token.isCancelled) throw const ApiRequestCancelled();
+
+    final accepted = await _createQueuedJob(path, body, token);
+    final jobId = accepted['jobId']?.toString() ?? '';
+    if (jobId.isEmpty) {
+      throw ApiException(502, AppErrorMessages.invalidResponse);
+    }
+    yield {
+      'event': 'status',
+      'data': <String, dynamic>{'stage': 'queued'},
+    };
+
+    final deadline = DateTime.now().add(maxWait);
+    var delivered = '';
+    final delay = pollInterval < const Duration(milliseconds: 500)
+        ? const Duration(milliseconds: 500)
+        : pollInterval;
+
+    while (DateTime.now().isBefore(deadline)) {
+      if (token.isCancelled) throw const ApiRequestCancelled();
+      await Future<void>.delayed(delay);
+      if (token.isCancelled) throw const ApiRequestCancelled();
+
+      final response = await _send(
+        (client) => client.get(
+          _uri('/ai/jobs/${Uri.encodeComponent(jobId)}'),
+          headers: _headers,
+        ),
+        retryable: true,
+        cancelToken: token,
+        timeout: const Duration(seconds: 20),
+      );
+      final decoded = decode(response);
+      if (decoded is! Map) {
+        throw ApiException(502, AppErrorMessages.invalidResponse);
+      }
+      final snapshot = Map<String, dynamic>.from(decoded);
+      final status = snapshot['status']?.toString();
+      final partial = snapshot['streamText']?.toString() ?? '';
+
+      if (partial.isNotEmpty) {
+        if (!partial.startsWith(delivered)) {
+          throw ApiException(
+            502,
+            'El flujo de Coder se reinició inesperadamente.',
+          );
+        }
+        if (partial.length > delivered.length) {
+          final delta = partial.substring(delivered.length);
+          delivered = partial;
+          yield {
+            'event': 'delta',
+            'data': <String, dynamic>{'text': delta},
+          };
+        }
+      }
+
+      if (status == 'completed') {
+        final result = snapshot['result'];
+        if (result is! Map) {
+          throw ApiException(502, AppErrorMessages.invalidResponse);
+        }
+        final finalResult = Map<String, dynamic>.from(result);
+        final finalText = finalResult['response']?.toString() ?? '';
+        if (finalText.isNotEmpty &&
+            finalText.startsWith(delivered) &&
+            finalText.length > delivered.length) {
+          final delta = finalText.substring(delivered.length);
+          delivered = finalText;
+          yield {
+            'event': 'delta',
+            'data': <String, dynamic>{'text': delta},
+          };
+        }
+        yield {'event': 'done', 'data': finalResult};
+        return;
+      }
+
+      if (status == 'failed' || status == 'cancelled') {
+        final failure = snapshot['error'];
+        final details = failure is Map
+            ? Map<String, dynamic>.from(failure)
+            : <String, dynamic>{};
+        throw ApiException(
+          503,
+          AppErrorMessages.fromServer(
+            statusCode: 503,
+            rawMessage: details['message']?.toString(),
+            code: details['code']?.toString(),
+          ),
+        );
+      }
+      if (status != 'queued' && status != 'processing') {
+        throw ApiException(502, AppErrorMessages.invalidResponse);
+      }
+    }
+
+    throw const ApiException(
+      504,
+      'Coder sigue procesando la solicitud. El trabajo continúa en segundo plano.',
+    );
+  }
+
   /// Conserva el contrato de eventos de Chat: status y un evento done final.
   static Stream<Map<String, dynamic>> postQueuedSse(
     String path,

@@ -552,21 +552,15 @@ class UpdateService {
           ? _maximumApkBytes
           : _maximumDesktopAssetBytes;
 
-      if (update.sizeBytes < 1 ||
-          update.sizeBytes > maximumDownloadBytes) {
-        throw const FormatException(
-          'Release asset exceeds allowed size.',
-        );
+      if (update.sizeBytes < 1 || update.sizeBytes > maximumDownloadBytes) {
+        throw const FormatException('Release asset exceeds allowed size.');
       }
 
       final supportDir = await getApplicationSupportDirectory();
       final updateDir = Directory('${supportDir.path}/updates');
       await updateDir.create(recursive: true);
 
-      final safeTag = update.tag.replaceAll(
-        RegExp(r'[^a-zA-Z0-9._-]'),
-        '_',
-      );
+      final safeTag = update.tag.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
 
       final extension = switch (platform) {
         'windows' => 'exe',
@@ -585,11 +579,7 @@ class UpdateService {
 
       final request = http.Request(
         'GET',
-        _endpoint(
-          'download',
-          platform: platform,
-          query: {'tag': update.tag},
-        ),
+        _endpoint('download', platform: platform, query: {'tag': update.tag}),
       );
 
       request.headers.addAll(_headers(binary: true));
@@ -605,12 +595,12 @@ class UpdateService {
         try {
           final decoded = jsonDecode(body);
           if (decoded is Map) {
-            detail = (
-              decoded['error'] ??
-              decoded['message'] ??
-              decoded['details'] ??
-              ''
-            ).toString();
+            detail =
+                (decoded['error'] ??
+                        decoded['message'] ??
+                        decoded['details'] ??
+                        '')
+                    .toString();
           }
         } catch (_) {
           detail = body.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -627,8 +617,7 @@ class UpdateService {
         );
       }
 
-      final contentType =
-          response.headers['content-type']?.toLowerCase() ?? '';
+      final contentType = response.headers['content-type']?.toLowerCase() ?? '';
 
       if (contentType.contains('application/json') ||
           contentType.contains('text/html')) {
@@ -642,8 +631,7 @@ class UpdateService {
         response.headers['content-length'] ?? '',
       );
 
-      if (contentLength != null &&
-          contentLength != update.sizeBytes) {
+      if (contentLength != null && contentLength != update.sizeBytes) {
         await response.stream.drain<void>();
         throw const FormatException(
           'Supabase download size does not match release metadata.',
@@ -675,9 +663,7 @@ class UpdateService {
           hashInput.add(chunk);
 
           onProgress?.call(
-            (totalBytes / update.sizeBytes)
-                .clamp(0.0, 1.0)
-                .toDouble(),
+            (totalBytes / update.sizeBytes).clamp(0.0, 1.0).toDouble(),
           );
         }
       } finally {
@@ -687,13 +673,10 @@ class UpdateService {
       }
 
       if (totalBytes != update.sizeBytes) {
-        throw const FormatException(
-          'Download incomplete. Retry the download.',
-        );
+        throw const FormatException('Download incomplete. Retry the download.');
       }
 
-      final actualDigest =
-          digestSink.events.single.toString().toLowerCase();
+      final actualDigest = digestSink.events.single.toString().toLowerCase();
 
       if (actualDigest != update.sha256) {
         await partFile.delete();

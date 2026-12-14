@@ -15,9 +15,10 @@ import 'package:numination/core/numi_icons.dart';
 import '../widgets/numi_skeleton.dart';
 
 class ProjectsScreen extends ConsumerStatefulWidget {
-  const ProjectsScreen({super.key, this.onOpenChat});
+  const ProjectsScreen({super.key, this.onOpenChat, this.initialPrompt});
 
   final ValueChanged<ChatSession>? onOpenChat;
+  final String? initialPrompt;
 
   @override
   ConsumerState<ProjectsScreen> createState() => _ProjectsScreenState();
@@ -85,7 +86,8 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   Future<void> _createProject() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => const CoderScreen(createNew: true),
+        builder: (_) =>
+            CoderScreen(createNew: true, initialPrompt: widget.initialPrompt),
       ),
     );
     if (mounted) await _load();
@@ -182,7 +184,10 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                                   builder: (_) => CoderChatScreen(
                                     projectId: project.id,
                                     projectName: project.name,
-                                    chatId: latestChat?.id,
+                                    chatId: widget.initialPrompt == null
+                                        ? latestChat?.id
+                                        : null,
+                                    initialPrompt: widget.initialPrompt,
                                   ),
                                 ),
                               )

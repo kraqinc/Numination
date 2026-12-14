@@ -50,6 +50,10 @@ dependencies:
   flutter_edge_tts: ^0.0.3
   audioplayers: ^6.8.1
 
+  record: ^6.2.1
+  web_socket_channel: ^3.0.3
+  mp_audio_stream: ^0.3.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
