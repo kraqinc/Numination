@@ -11,7 +11,6 @@ import {
 import { providerAvailable } from "../provider-state.ts";
 
 const PROVIDERS: CoderProvider[] = [
-  "nvidia-coder-1",
   "nvidia-coder-2",
   "codestral",
   "pollinations-coder",
@@ -22,7 +21,6 @@ const CALLERS: Record<
   CoderProvider,
   (request: AiRequest) => Promise<string>
 > = {
-  "nvidia-coder-1": (request) => callNvidia(request, "NVIDIA_API_KEY_1", "nvidia-coder-1", "NVIDIA_CODER_MODEL", "deepseek-ai/deepseek-v4-pro", 60_000),
   "nvidia-coder-2": (request) => callNvidia(request, "NVIDIA_API_KEY_2", "nvidia-coder-2", "NVIDIA_CODER_MODEL", "deepseek-ai/deepseek-v4-pro", 60_000),
   codestral: callCodestral,
   "pollinations-coder":
