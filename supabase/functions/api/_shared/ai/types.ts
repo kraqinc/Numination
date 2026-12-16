@@ -5,7 +5,6 @@ export type AiMessage = {
 
 export type ChatProvider =
   | "nvidia-1"
-  | "nvidia-2"
   | "deepseek"
   | "gemini"
   | "openrouter"
@@ -13,7 +12,6 @@ export type ChatProvider =
   | "mistral";
 
 export type CoderProvider =
-  | "nvidia-coder-1"
   | "nvidia-coder-2"
   | "codestral"
   | "pollinations-coder"
