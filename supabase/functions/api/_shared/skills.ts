@@ -72,7 +72,7 @@ function normalize(value: string): string {
 export function getRelevantSkillsContent(userPrompt: string): string {
   const text = normalize(userPrompt);
   const names = Object.entries(TRIGGERS)
-    .filter(([, triggers]) => triggers.some((trigger) => text.includes(normalize(trigger))))
+    .filter(([name, triggers]) => name !== "android-ui" && triggers.some((trigger) => text.includes(normalize(trigger))))
     .map(([name]) => name)
     .slice(0, 6);
 
