@@ -8,13 +8,53 @@ type Profile = {
   proExpiresAt: string | null;
 };
 
+export type PlanName = "basic" | "pro" | "max" | "business";
+
 export type AuthenticatedUser = {
   sub: string;
   email: string;
   role: string;
   tier: string;
+  plan: PlanName;
   proExpiresAt: string | null;
 };
+
+const VALID_PLANS = new Set<PlanName>(["basic", "pro", "max", "business"]);
+
+export async function getEffectivePlan(
+  userId: string,
+  legacyTier?: string | null,
+  legacyExpiry?: string | null,
+): Promise<PlanName> {
+  const { data: rows, error } = await admin.rpc("get_user_plan", {
+    p_user_id: userId,
+  });
+
+  if (error) {
+    console.error("[PLAN_ACCESS] No se pudo consultar la suscripción; se aplica Basic.", error.code ?? "UNKNOWN");
+    return "basic";
+  }
+
+  const data = Array.isArray(rows) ? rows[0] ?? null : null;
+  if (data) {
+    if (String(data.status ?? "").toLowerCase() !== "active") return "basic";
+    if (data.expires_at) {
+      const expiry = Date.parse(String(data.expires_at));
+      if (!Number.isFinite(expiry) || expiry <= Date.now()) return "basic";
+    }
+    const plan = String(data.plan ?? "").toLowerCase() as PlanName;
+    return VALID_PLANS.has(plan) ? plan : "basic";
+  }
+
+  // Compatibilidad temporal con cuentas antiguas que aún no tienen entitlement.
+  const tier = String(legacyTier ?? "").trim().toUpperCase();
+  const expiry = legacyExpiry ? Date.parse(legacyExpiry) : NaN;
+  const isActiveLegacyPlan = Number.isFinite(expiry) && expiry > Date.now();
+  if (isActiveLegacyPlan && tier === "BUSINESS") return "business";
+  if (isActiveLegacyPlan && tier === "PRO") return "pro";
+  if (isActiveLegacyPlan && (tier === "MAX" || tier === "ULTIMATE" || tier === "PREMIUM")) return "max";
+  return "basic";
+}
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -114,11 +154,17 @@ export async function authenticate(req: Request): Promise<AuthenticatedUser | nu
       profile = ownProfile as Profile | null;
     }
     const typedProfile = profile;
+    const plan = await getEffectivePlan(
+      userId,
+      typedProfile?.tier ?? null,
+      typedProfile?.proExpiresAt ?? null,
+    );
     return {
       sub: userId,
       email: typedProfile?.email || email,
       role: typedProfile?.role || "USER",
-      tier: typedProfile?.tier || "FREE",
+      tier: plan.toUpperCase(),
+      plan,
       proExpiresAt: typedProfile?.proExpiresAt ?? null,
     };
   } catch (err) {
