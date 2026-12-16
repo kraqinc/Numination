@@ -23,21 +23,24 @@ subprojects {
     )
 }
 
-// Keep Android library plugins aligned with the app SDK. Some Flutter
-// plugins still declare an older compileSdk, which breaks AAR metadata checks.
+// Some Flutter plugins pin an obsolete compileSdk in their Android module.
+// Override it after the plugin has configured its Android extension.
 subprojects {
-    plugins.withId("com.android.library") {
-        extensions.configure<com.android.build.api.dsl.LibraryExtension> {
-            compileSdk = 36
+    afterEvaluate {
+        val androidExtension = extensions.findByName("android")
+            ?: return@afterEvaluate
+        val sdkMethod = androidExtension.javaClass.methods.firstOrNull {
+            it.parameterCount == 1 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                it.name in setOf(
+                    "compileSdkVersion",
+                    "setCompileSdk",
+                    "setCompileSdkVersion"
+                )
         }
-    }
-    plugins.withId("com.android.application") {
-        extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
-            compileSdk = 36
-        }
+        sdkMethod?.invoke(androidExtension, 36)
     }
 }
-
 subprojects {
     project.evaluationDependsOn(":app")
 }
