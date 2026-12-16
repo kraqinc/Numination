@@ -2619,14 +2619,26 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
 
       if (!mounted) return;
 
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => CoderPreviewScreen(
-            previewUrl: url,
-            projectName: widget.projectName,
+      try {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => CoderPreviewScreen(
+              previewUrl: url,
+              projectName: widget.projectName,
+            ),
           ),
-        ),
-      );
+        );
+      } finally {
+        // Al cerrar el WebView, detener el runtime y borrar la sesión temporal.
+        try {
+          await ApiClient.postFunction('visual-integ-preview', {
+            'action': 'stop',
+            'projectId': widget.projectId,
+          });
+        } catch (cleanupError) {
+          debugPrint('[CoderPreview] No se pudo confirmar la limpieza: $cleanupError');
+        }
+      }
     } catch (error) {
       if (!mounted) return;
 
