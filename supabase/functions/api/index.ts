@@ -41,6 +41,7 @@ import { createPreviewToken, isPreviewableProject, serveProjectPreview } from ".
 import { runChat } from "./_shared/ai/chat/router.ts";
 import { openChatProviderStream } from "./_shared/ai/chat/stream.ts";
 import { runCoder } from "./_shared/ai/coder/router.ts";
+import { generateNvidiaImage, NvidiaImageError } from "./_shared/ai/nvidia-image.ts";
 import { zip } from "jsr:@mary/zip@0.2.2";
 import { z } from "npm:zod@3.22.4";
 
@@ -10288,15 +10289,13 @@ if (
         reason: parseError instanceof Error ? parseError.message : "error desconocido",
       });
 
-      const triedProviders = failedProvider === "nvidia-coder-1"
-        ? ["nvidia-coder-1"]
-        : failedProvider === "nvidia-coder-2"
-          ? ["nvidia-coder-1", "nvidia-coder-2"]
-          : failedProvider === "codestral"
-            ? ["nvidia-coder-1", "nvidia-coder-2", "codestral"]
-            : failedProvider === "pollinations-coder"
-              ? ["nvidia-coder-1", "nvidia-coder-2", "codestral", "pollinations-coder"]
-              : ["nvidia-coder-1", "nvidia-coder-2", "codestral", "pollinations-coder", "openrouter-coder"];
+      const triedProviders = failedProvider === "nvidia-coder-2"
+        ? ["nvidia-coder-2"]
+        : failedProvider === "codestral"
+          ? ["nvidia-coder-2", "codestral"]
+          : failedProvider === "pollinations-coder"
+            ? ["nvidia-coder-2", "codestral", "pollinations-coder"]
+            : ["nvidia-coder-2", "codestral", "pollinations-coder", "openrouter-coder"];
 
       try {
         coderResponse = await runCoder({
@@ -12527,12 +12526,13 @@ async function handler(
       const rateLimitResponse = await rateLimited(req, user.sub);
       if (rateLimitResponse) return rateLimitResponse;
 
+      const nvidiaImageKey = Deno.env.get("NVIDIA_API_KEY_1")?.trim();
       const pollinationsImageKey =
-        Deno.env.get("POLLINATIONS_IMAGE_API_KEY") ??
-        Deno.env.get("POLLINATIONS_API_KEY");
-      const aiHordeKey = Deno.env.get("AI_HORDE_API_KEY");
-      if (!pollinationsImageKey && !aiHordeKey) {
-        return error("La generación de imágenes requiere configurar POLLINATIONS_API_KEY (o AI_HORDE_API_KEY como respaldo) en los secretos de Supabase Edge Functions.", 503);
+        Deno.env.get("POLLINATIONS_IMAGE_API_KEY")?.trim() ??
+        Deno.env.get("POLLINATIONS_API_KEY")?.trim();
+      const aiHordeKey = Deno.env.get("AI_HORDE_API_KEY")?.trim();
+      if (!nvidiaImageKey && !pollinationsImageKey && !aiHordeKey) {
+        return error("La generación de imágenes requiere NVIDIA_API_KEY_1 o un proveedor de respaldo configurado en los secretos de Supabase Edge Functions.", 503);
       }
 
       const body = await readJson(req);
@@ -12652,8 +12652,36 @@ BABAjAADyrp1nDw/6yxzeNjlYIgAAIAAAAAAAAAADyAAARzjDAAAACxwwxAIIAAAAAQwgAAAgAAQAAQw
           console.info("[IMAGE_GENERATION] source=official_numination_logo bytes=" + bytes.byteLength);
         }
 
-        // Pollinations es el generador principal. Una clave separada permite limitar
-        // modelos y presupuesto; si no existe, reutiliza la clave server-side actual.
+        // NVIDIA FLUX.2 Klein 4B es el generador principal de imágenes.
+        // Usa NVIDIA_API_KEY_1; la misma clave queda reservada para Chat.
+        // Pollinations y AI Horde permanecen como respaldo para fallos técnicos,
+        // pero nunca se usan para eludir un bloqueo del filtro de contenido.
+        if (!bytes && nvidiaImageKey) {
+          try {
+            const generated = await generateNvidiaImage(imagePrompt, req.signal);
+            bytes = generated.bytes;
+            mimeType = "image/jpeg";
+            model = generated.model;
+            console.info("[IMAGE_GENERATION] provider=nvidia model=" + model + " bytes=" + bytes.byteLength);
+          } catch (nvidiaError) {
+            if (nvidiaError instanceof NvidiaImageError &&
+                (nvidiaError.contentFiltered || nvidiaError.status === 400)) {
+              failureStatus = 400;
+              throw new Error(nvidiaError.message);
+            }
+            if (req.signal.aborted) throw new Error("La generación de imagen se canceló.");
+            if (!pollinationsImageKey && !aiHordeKey) {
+              failureStatus = nvidiaError instanceof NvidiaImageError ? nvidiaError.status : 503;
+              throw new Error("NVIDIA no pudo generar la imagen y no hay un proveedor de respaldo configurado.");
+            }
+            console.warn(
+              "[IMAGE_GENERATION] NVIDIA no disponible; se intentará un proveedor de respaldo.",
+              nvidiaError instanceof NvidiaImageError ? nvidiaError.status : "unknown",
+            );
+          }
+        }
+
+        // Pollinations es el primer respaldo si NVIDIA no está disponible.
         if (!bytes && pollinationsImageKey) {
           model = Deno.env.get("POLLINATIONS_IMAGE_MODEL")?.trim() || "tongyi-mai/z-image-turbo";
           try {
