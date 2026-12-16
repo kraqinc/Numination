@@ -14,7 +14,6 @@ import { providerAvailable } from "../provider-state.ts";
 // Orden de producción solicitado para Numination Chat.
 const PROVIDERS: ChatProvider[] = [
   "nvidia-1",
-  "nvidia-2",
   "pollinations",
   "deepseek",
   "gemini",
@@ -23,7 +22,6 @@ const PROVIDERS: ChatProvider[] = [
 
 const CALLERS: Record<ChatProvider, (request: AiRequest) => Promise<string>> = {
   "nvidia-1": (request) => callNvidia(request, "NVIDIA_API_KEY_1", "nvidia-1", "NVIDIA_CHAT_MODEL", "nvidia/nemotron-3.5-bolt-e4b"),
-  "nvidia-2": (request) => callNvidia(request, "NVIDIA_API_KEY_2", "nvidia-2", "NVIDIA_CHAT_MODEL", "nvidia/nemotron-3.5-bolt-e4b"),
   deepseek: callDeepSeek,
   gemini: callGemini,
   openrouter: callOpenRouter,
