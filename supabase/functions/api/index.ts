@@ -3,6 +3,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
   accessToken,
   admin,
+  getEffectivePlan,
+  type PlanName,
   anonClient,
   projectRefFromUrl,
   requireAuth,
@@ -37,7 +39,10 @@ import {
 import { getRelevantSkillsContent } from "./_shared/skills.ts";
 import { CHAT_SKILL } from "./_shared/ai/chat/skill.ts";
 import { CODER_SKILL } from "./_shared/ai/coder/skill.ts";
-import { createPreviewToken, isPreviewableProject, serveProjectPreview } from "./_shared/preview.ts";
+import { getRelevantCoderSkills } from "./_shared/ai/coder/skills.ts";
+import { getRelevantUIDesignSkills } from "./_shared/ai/ui-design.ts";
+import { getRelevantEmilSkills } from "./_shared/ai/emil-skills.ts";
+import { createPreviewToken, getPreviewKind, isPreviewableProject, serveProjectPreview } from "./_shared/preview.ts";
 import { runChat } from "./_shared/ai/chat/router.ts";
 import { openChatProviderStream } from "./_shared/ai/chat/stream.ts";
 import { runCoder } from "./_shared/ai/coder/router.ts";
@@ -255,6 +260,55 @@ async function safeRefundAiCredit(reservationId: string): Promise<void> {
   } catch (err) {
     console.error("[AI_CREDITS] Falló la devolución de la reserva:", err instanceof Error ? err.message : "error desconocido");
   }
+}
+
+
+async function settleAiCreditFixed(reservationId: string, totalCost: number): Promise<number | null> {
+  if (!Number.isInteger(totalCost) || totalCost < 1 || totalCost > 100000) {
+    throw new Error("Coste fijo de créditos inválido.");
+  }
+  const { data, error: settlementError } = await admin.rpc("charge_ai_credit_to_cost", {
+    p_reservation_id: reservationId,
+    p_total_cost: totalCost,
+  });
+  if (settlementError) throw settlementError;
+  const result = data as Record<string, unknown> | null;
+  if (!result || typeof result.sufficient !== "boolean") {
+    throw new Error("La liquidación fija de créditos devolvió una respuesta inválida.");
+  }
+  if (result.sufficient !== true) return null;
+  const remainingBalance = Number(result.remaining_balance);
+  const charged = Number(result.charged);
+  if (!Number.isInteger(remainingBalance) || remainingBalance < 0 ||
+      !Number.isInteger(charged) || charged < totalCost) {
+    throw new Error("La liquidación fija de créditos devolvió valores inválidos.");
+  }
+  return remainingBalance;
+}
+
+const AGENT_COMMAND_ALLOWLIST = new Set([
+  "flutter", "dart", "npm", "pnpm", "yarn", "node", "python", "python3",
+  "pip", "pip3", "git", "gradle", "java", "cmake", "make", "cargo",
+  "rustc", "go", "dotnet", "swift", "xcodebuild", "deno", "bun",
+  "gradlew.bat", "./gradlew",
+]);
+
+function validateAgentCommand(executable: string, args: string[], cwd: string): boolean {
+  if (!AGENT_COMMAND_ALLOWLIST.has(executable)) return false;
+  if (args.length > 80 || args.some((arg) => arg.length > 2000 || arg.includes(String.fromCharCode(0)))) return false;
+  if (cwd.startsWith("/") || cwd.includes("\\") || /^[A-Za-z]:/.test(cwd) ||
+      (cwd !== "." && cwd !== "" && cwd.split("/").some((part) => part === ".." || part === ""))) return false;
+  const first = (args[0] ?? "").toLowerCase();
+  if (executable === "git" && ["push", "reset", "clean", "rebase", "filter-branch", "gc", "prune"].includes(first)) return false;
+  if (executable === "npm" && ["publish", "unpublish"].includes(first)) return false;
+  return true;
+}
+
+function redactAgentOutput(value: unknown): string {
+  return String(value ?? "")
+    .slice(0, 20000)
+    .replace(/(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})/gi, "[REDACTED]")
+    .replace(/((?:SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|API_KEY|ACCESS_TOKEN|PASSWORD)\s*[:=]\s*)[^\s]+/gi, "$1[REDACTED]");
 }
 
 async function settleAiCredit(reservationId: string, startedAt: number): Promise<number | null> {
@@ -519,6 +573,259 @@ const adjustCreditsSchema =
 // UTILS
 // ============================================================
 
+function createJsonStringFieldDecoder(field: string): (chunk: string) => string {
+  let raw = "";
+  let emitted = "";
+  const marker = '"' + field + '"';
+
+  return (chunk: string) => {
+    raw += chunk;
+    const markerIndex = raw.indexOf(marker);
+    if (markerIndex < 0) return "";
+    const colonIndex = raw.indexOf(":", markerIndex + marker.length);
+    if (colonIndex < 0) return "";
+
+    let quoteIndex = colonIndex + 1;
+    while (quoteIndex < raw.length && /\\s/.test(raw[quoteIndex])) quoteIndex += 1;
+    if (raw[quoteIndex] !== '"') return "";
+
+    const start = quoteIndex + 1;
+    let end = -1;
+    let escaped = false;
+    for (let i = start; i < raw.length; i += 1) {
+      const char = raw[i];
+      if (escaped) { escaped = false; continue; }
+      if (char === "\\") { escaped = true; continue; }
+      if (char === '"') { end = i; break; }
+    }
+
+    const encoded = raw.slice(start, end < 0 ? raw.length : end);
+    let decoded: unknown;
+    try { decoded = JSON.parse('"' + encoded + '"'); }
+    catch { return ""; }
+    if (typeof decoded !== "string" || !decoded.startsWith(emitted)) return "";
+    const delta = decoded.slice(emitted.length);
+    emitted = decoded;
+    return delta;
+  };
+}
+
+
+function hasExplicitCoderDeletionIntent(prompt: string): boolean {
+  const normalized = prompt.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/\b(?:no|nunca|sin)\s+(?:me\s+)?(?:elimina(?:r)?|borra(?:r)?|quita(?:r)?|remueve(?:r)?|remove|delete|erase)\b/.test(normalized)) {
+    return false;
+  }
+  return /\b(?:elimina(?:r)?|borra(?:r)?|quita(?:r)?|remueve(?:r)?|remove|delete|erase)\b/.test(normalized);
+}
+
+function normalizeCoderPath(value: string): string {
+  const parts: string[] = [];
+  for (const segment of value.replace(/\\/g, "/").split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") parts.pop();
+    else parts.push(segment);
+  }
+  return parts.join("/");
+}
+
+function resolveCoderLocalImport(
+  importerPath: string,
+  specifier: string,
+  availablePaths: Set<string>,
+): string | null {
+  const clean = specifier.split(/[?#]/, 1)[0];
+  if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(clean)) return null;
+  let base: string;
+  if (clean.startsWith("@/")) {
+    base = normalizeCoderPath("src/" + clean.slice(2));
+  } else if (clean.startsWith("/")) {
+    base = normalizeCoderPath(clean.slice(1));
+  } else if (clean.startsWith(".")) {
+    const directory = importerPath.includes("/")
+      ? importerPath.slice(0, importerPath.lastIndexOf("/"))
+      : "";
+    base = normalizeCoderPath((directory ? directory + "/" : "") + clean);
+  } else {
+    return null;
+  }
+  const extensions = ["", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".css", ".json"];
+  for (const extension of extensions) {
+    const candidate = base + extension;
+    if (availablePaths.has(candidate)) return candidate;
+  }
+  for (const extension of [".js", ".jsx", ".ts", ".tsx"]) {
+    const candidate = base + "/index" + extension;
+    if (availablePaths.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+function coderLocalImportSpecifiers(content: string): string[] {
+  const result: string[] = [];
+  const patterns = [
+    /\bfrom\s*["']([^"']+)["']/g,
+    /\bimport\s*["']([^"']+)["']/g,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of content.matchAll(pattern)) {
+      if (match[1]) result.push(match[1]);
+    }
+  }
+  return result;
+}
+
+function getCoderProposalIntegrityIssues(
+  prompt: string,
+  projectFiles: Array<{ path?: unknown; name?: unknown; content?: unknown; isDirectory?: unknown }>,
+  proposedFiles: Array<{ path: string; content: string }>,
+  proposedDeleted: string[],
+  conversationContext: string = prompt,
+): string[] {
+  const issues: string[] = [];
+  const normalizedPrompt = prompt.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase();
+  const expectsConcreteChanges = /\\b(?:crea|crear|haz|hacer|construye|construir|implementa|implementar|integra|integrar|modifica|modificar|cambia|cambiar|rediseña|redisenar|disena|disenar|corrige|corregir|arregla|arreglar|anade|agrega|actualiza|actualizar|repara|reparar|refactoriza|optimiza|optimizar|fix|build|implement|integrate|update|change|redesign)\\b/.test(normalizedPrompt);
+
+  const originalFiles = new Map<string, string>();
+  for (const file of projectFiles) {
+    if (file.isDirectory === true) continue;
+    const path = normalizeCoderPath(String(file.path ?? file.name ?? ""));
+    if (path) originalFiles.set(path, String(file.content ?? ""));
+  }
+  const hasRealFileChanges = proposedFiles.some((file) => {
+    const path = normalizeCoderPath(file.path);
+    return !originalFiles.has(path) || originalFiles.get(path) !== String(file.content ?? "");
+  }) || proposedDeleted.some((path) => originalFiles.has(normalizeCoderPath(path)));
+
+  if (expectsConcreteChanges && !hasRealFileChanges) {
+    issues.push(
+      "El usuario pidió una acción de implementación o modificación, pero la propuesta no contiene ningún cambio real de archivos. No declares que lo implementaste: realiza los cambios completos o informa que no pudiste.",
+    );
+  }
+
+  if (proposedDeleted.length > 0 && !hasExplicitCoderDeletionIntent(prompt)) {
+    issues.push(
+      "La propuesta intenta eliminar archivos, pero el mensaje actual del usuario no pidió explícitamente borrar archivos. Mantén deleted vacío.",
+    );
+  }
+
+  const files = new Map<string, string>();
+  for (const file of projectFiles) {
+    if (file.isDirectory === true) continue;
+    const path = normalizeCoderPath(String(file.path ?? file.name ?? ""));
+    if (path) files.set(path, String(file.content ?? ""));
+  }
+  for (const file of proposedFiles) {
+    files.set(normalizeCoderPath(file.path), String(file.content ?? ""));
+  }
+  for (const path of proposedDeleted) {
+    files.delete(normalizeCoderPath(path));
+  }
+
+  let packageData: Record<string, any> | null = null;
+  try {
+    packageData = JSON.parse(files.get("package.json") ?? "null");
+  } catch {
+    packageData = null;
+  }
+  if (!packageData || typeof packageData !== "object") return issues;
+  const dependencies = {
+    ...(packageData.dependencies ?? {}),
+    ...(packageData.devDependencies ?? {}),
+  };
+  const isViteReact =
+    typeof dependencies.react === "string" &&
+    typeof dependencies["react-dom"] === "string" &&
+    typeof dependencies.vite === "string";
+  if (!isViteReact) return issues;
+
+  const availablePaths = new Set(files.keys());
+  const entryPaths: string[] = [];
+  const html = files.get("index.html") ?? "";
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+    const entry = resolveCoderLocalImport("index.html", match[1], availablePaths);
+    if (entry && /\.(?:js|jsx|ts|tsx|mjs)$/i.test(entry)) entryPaths.push(entry);
+  }
+  if (entryPaths.length === 0) {
+    for (const candidate of [
+      "src/main.tsx", "src/main.jsx", "src/main.ts", "src/main.js",
+      "src/index.tsx", "src/index.jsx", "src/index.ts", "src/index.js",
+    ]) {
+      if (availablePaths.has(candidate)) entryPaths.push(candidate);
+    }
+  }
+  if (entryPaths.length === 0) {
+    issues.push("No se pudo localizar un punto de entrada Vite/React para comprobar la integración de la página.");
+    return issues;
+  }
+
+  const reachable = new Set<string>();
+  const pending = [...entryPaths];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (reachable.has(current)) continue;
+    reachable.add(current);
+    const content = files.get(current);
+    if (content === undefined) continue;
+    for (const specifier of coderLocalImportSpecifiers(content)) {
+      const resolved = resolveCoderLocalImport(current, specifier, availablePaths);
+      if (resolved && !reachable.has(resolved)) pending.push(resolved);
+    }
+  }
+
+
+  const normalizedConversation = conversationContext.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const wantsDefaultPreview =
+    /\b(?:al abrir el preview|abrir el preview|abrir preview|al iniciar|al entrar|pantalla inicial|vista inicial|página principal|pagina principal|por defecto|default route|default page)\b/i.test(normalizedConversation);
+
+  const newPageComponents = proposedFiles.filter((file) =>
+    /^src\/.+\.(?:jsx|tsx)$/i.test(normalizeCoderPath(file.path))
+  );
+  for (const file of newPageComponents) {
+    const path = normalizeCoderPath(file.path);
+    if (!reachable.has(path)) {
+      issues.push(
+        "El componente " + path +
+        " no está conectado al árbol de renderizado. Importa y renderiza la página desde App, el router o la ruta principal existente.",
+      );
+    }
+  }
+
+  if (wantsDefaultPreview && newPageComponents.length > 0) {
+    const rootCandidates = ["src/App.jsx", "src/App.tsx", "src/App.js", "src/App.ts", "src/main.jsx", "src/main.tsx"];
+    const rootPath = rootCandidates.find((path) => availablePaths.has(path));
+    const rootChanged = rootPath !== undefined && proposedFiles.some((file) => normalizeCoderPath(file.path) === rootPath);
+    if (!rootPath || !rootChanged) {
+      issues.push(
+        "El historial pide que la página aparezca al abrir el preview, pero la propuesta no modifica App/router para cambiar la vista inicial. No basta con crear/editar el componente.",
+      );
+    } else {
+      const rootContent = files.get(rootPath) ?? "";
+      const componentNames = newPageComponents.map((component) =>
+        normalizeCoderPath(component.path).split("/").pop()!.replace(/\.(?:jsx|tsx)$/i, "")
+      );
+      const pageIsRendered = componentNames.some((name) =>
+        new RegExp("<" + name + "\\b").test(rootContent)
+      );
+      const falseStateFlags = [...rootContent.matchAll(
+        /(?:const|let)\s*\[\s*([A-Za-z_$][\w$]*)\s*,[^\]]+\]\s*=\s*useState\s*\(\s*false\s*\)/g,
+      )].map((match) => match[1]);
+      const hiddenBehindFalseToggle = falseStateFlags.some((flag) =>
+        new RegExp("\\{\\s*" + flag + "\\s*\\?").test(rootContent)
+      );
+      if (!pageIsRendered || hiddenBehindFalseToggle) {
+        issues.push(
+          "La página nueva no es la vista inicial del preview: está ausente del render principal o detrás de un estado useState(false). Haz que sea el render/ruta por defecto y deja las pantallas secundarias como navegación explícita.",
+        );
+      }
+    }
+  }
+
+  return issues;
+}
+
 function parseCoderOutput(raw: string): unknown {
   let candidate = raw.trim();
 
@@ -636,15 +943,41 @@ function sanitizePath(
     .join("/");
 }
 
+const PLAN_RANK: Record<PlanName, number> = {
+  basic: 0,
+  pro: 1,
+  max: 2,
+  business: 3,
+};
+
+function hasPlanAccess(
+  user: { plan?: string | null },
+  minimumPlan: PlanName,
+): boolean {
+  const current = String(user.plan ?? "basic").toLowerCase() as PlanName;
+  return (PLAN_RANK[current] ?? 0) >= PLAN_RANK[minimumPlan];
+}
+
+function planRequiredResponse(
+  user: { plan?: string | null },
+  requiredPlan: PlanName,
+  feature: string,
+): Response {
+  return json({
+    error: `Esta función requiere el plan ${requiredPlan.toUpperCase()} o superior.`,
+    code: "PLAN_REQUIRED",
+    requiredPlan,
+    currentPlan: String(user.plan ?? "basic").toLowerCase(),
+    feature,
+  }, 403);
+}
+
 function isProUser(
   user: Awaited<
     ReturnType<typeof requireAuth>
   >,
 ): boolean {
-  const tier = String(user.tier ?? "").toUpperCase();
-  const expiry = user.proExpiresAt ? Date.parse(user.proExpiresAt) : NaN;
-  const active = Number.isFinite(expiry) && expiry > Date.now();
-  return active && (tier === "PRO" || tier === "PREMIUM" || tier === "ULTIMATE");
+  return hasPlanAccess(user, "pro");
 }
 
 async function fetchWithTimeout(
@@ -1787,6 +2120,7 @@ async function searchGoogleNewsRss(
 async function searchDuckDuckGo(
   query: string,
   signal: AbortSignal,
+  allowNewsFallback = true,
 ): Promise<DuckDuckGoResult[]> {
   const encodedQuery = encodeURIComponent(query.slice(0, 350));
   const endpoints = [
@@ -1879,6 +2213,10 @@ async function searchDuckDuckGo(
     }
   }
 
+  if (!allowNewsFallback) {
+    throw lastError instanceof Error ? lastError : new Error("DuckDuckGo no devolvió resultados del establecimiento.");
+  }
+
   try {
     console.warn("[WEB_SEARCH] DuckDuckGo no entregó enlaces; se probará Google News RSS.");
     return await searchGoogleNewsRss(query, signal);
@@ -1895,22 +2233,132 @@ function shouldAutomaticallySearchWeb(prompt: string): boolean {
   const normalized = prompt.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const explicitSearch = /\b(busca|buscar|buscame|busqued[ae]s?|investiga|consulta\s+(?:en\s+)?(?:internet|la\s+web|web)|navega(?:r)?|fuentes(?:\s+oficiales)?|cita\s+fuentes|search(?:\s+the\s+web)?|look\s+up|browse)\b/.test(normalized);
   const timeSensitive = /\b(hoy|actual|actualmente|dia\s+de\s+hoy|fecha\s+actual|ayer|manana|vigente|ultimo|ultima|ultimos|ultimas|reciente|recientes|noticias|clima|pronostico|precio|precios|cotizacion|tipo\s+de\s+cambio|tasa\s+de\s+cambio|calendario|horario|presidente\s+actual|current|currently|today|yesterday|tomorrow|latest|recent|news|weather|forecast|exchange\s+rate|stock\s+price)\b/.test(normalized);
-  return explicitSearch || timeSensitive;
+  const localPlaceIntent = /\b(direccion(?:es)?|ubicacion(?:es)?|donde\s+(?:queda|esta)|como\s+llegar|ruta\s+(?:a|hacia)|cerca\s+de|negocio(?:s)?|empresa(?:s)?|establecimiento(?:s)?|sucursal(?:es)?|restaurante(?:s)?|hotel(?:es)?|clinica(?:s)?|hospital(?:es)?|farmacia(?:s)?|tienda(?:s)?|telefono\s+de|contacto\s+de)\b/.test(normalized);
+  // Reconocer búsquedas de establecimientos por nombre, incluso sin escribir "dirección".
+  const cleanPrompt = prompt.trim().replace(/[¿?¡!.,;:]+/g, "").replace(/\s+/g, " ");
+  const namedPlaceQuery = /^(?:[\p{Lu}][\p{L}\p{N}&.'-]+)(?:\s+(?:[\p{Lu}][\p{L}\p{N}&.'-]+|de|del|la|el|los|las|en)){1,7}$/u.test(cleanPrompt);
+  return explicitSearch || timeSensitive || localPlaceIntent || namedPlaceQuery;
 }
 
 async function runGroundedWebSearch(
   systemInstruction: string,
   messages: Array<{ role: string; content: string }>,
   signal: AbortSignal,
+  onDelta?: (delta: string) => void | Promise<void>,
 ): Promise<{ text: string; sources: GroundedWebSource[] }> {
-  const query = [...messages].reverse().find((message) => message.role !== "assistant")?.content?.trim()
+  const userMessages = messages.filter((message) => message.role !== "assistant");
+  const query = userMessages[userMessages.length - 1]?.content?.trim()
     ?? messages[messages.length - 1]?.content?.trim()
     ?? "";
   if (!query) throw new Error("Escribe qué quieres buscar en la web.");
 
+  // Nombres propios como "Pepe Anca" y contexto de ciudad de mensajes anteriores.
+  const normalizedQuery = query.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const cleanQuery = query.trim().replace(/[¿?¡!.,;:]+/g, "").replace(/\s+/g, " ");
+  const namedPlaceQuery = /^(?:[\p{Lu}][\p{L}\p{N}&.'-]+)(?:\s+(?:[\p{Lu}][\p{L}\p{N}&.'-]+|de|del|la|el|los|las|en)){1,7}$/u.test(cleanQuery);
+  const isPlaceQuery = /\b(direccion(?:es)?|ubicacion(?:es)?|donde\s+(?:queda|esta)|como\s+llegar|cerca\s+de|negocio(?:s)?|empresa(?:s)?|sucursal(?:es)?|restaurante(?:s)?|hotel(?:es)?|clinica(?:s)?|hospital(?:es)?|farmacia(?:s)?|tienda(?:s)?)\b/.test(normalizedQuery) || namedPlaceQuery;
+  const previousLocationContext = [...userMessages.slice(0, -1)].reverse()
+    .map((message) => message.content.trim())
+    .find((content) => /\b(barranquilla|soledad|malambo|puerto colombia|galapa|colombia)\b/i.test(content));
+  const locationMatch = (cleanQuery + " " + (previousLocationContext ?? "")).match(/\b(barranquilla|soledad|malambo|puerto colombia|galapa|colombia)\b/i);
+  const strippedPlaceQuery = cleanQuery
+    .replace(/^(?:cual\s+es\s+la\s+)?(?:direccion|ubicacion)\s+(?:de\s+)?/i, "")
+    .replace(/^(?:donde\s+(?:queda|esta)|como\s+llegar\s+a|busca(?:r)?|encuentra(?:me)?)\s+/i, "")
+    .replace(/^(?:el|la)\s+/i, "").trim();
+  const entityName = locationMatch
+    ? strippedPlaceQuery.replace(new RegExp("\\s+(?:en|de)\\s+" + locationMatch[1].replace(/\s+/g, "\\s+") + "$", "i"), "").trim()
+    : strippedPlaceQuery;
+  const searchPlaceQuery = [entityName, locationMatch?.[1], locationMatch ? "Colombia" : ""].filter(Boolean).join(", ");
+  if (isPlaceQuery) {
+    const baseName = entityName || cleanQuery;
+    const city = locationMatch?.[1] ?? "";
+    const queries = [
+      '"' + baseName + '" ' + city + ' dirección restaurante',
+      baseName + ' ' + city + ' sitio oficial teléfono dirección',
+      baseName + ' ' + city + ' sedes cómo llegar',
+    ];
+    const allResults: DuckDuckGoResult[] = [];
+    const seenUrls = new Set<string>();
+    for (const targetedQuery of queries) {
+      try {
+        const batch = await searchDuckDuckGo(targetedQuery, signal, false);
+        for (const result of batch) {
+          if (!seenUrls.has(result.url)) {
+            seenUrls.add(result.url);
+            allResults.push(result);
+          }
+        }
+      } catch (cause) {
+        if (signal.aborted) throw new Error("La búsqueda web se canceló.");
+        console.warn("[WEB_SEARCH] Consulta local falló:", cause instanceof Error ? cause.message : "error desconocido");
+      }
+    }
+
+    const nameTokens = baseName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .split(/\s+/).filter((token) => token.length >= 3);
+    const relevantResults = allResults.filter((result) => {
+      const title = result.title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const snippet = result.snippet.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const url = result.url.toLowerCase();
+      const haystack = title + " " + snippet + " " + url;
+      const matches = nameTokens.filter((token) => haystack.includes(token)).length;
+      if (nameTokens.length && matches < Math.min(2, nameTokens.length)) return false;
+
+      const hasBusinessEvidence =
+        /\b(carrera|cra\.?|calle|cll\.?|avenida|av\.?|direccion|dirección|telefono|teléfono|horario|sede|sucursal|reservas|restaurante|menu|menú|maps|mapa|como llegar|cómo llegar)\b/i.test(haystack) ||
+        /google\.[^/]+\/maps|maps\.app\.goo\.gl|waze\.com|facebook\.com|instagram\.com/i.test(url);
+      const looksLikeGenericPress =
+        /\b(los \d+ anos|los \d+ años|aniversario|historia|cumple|homenaje|entrevista|articulo|artículo|noticia)\b/i.test(title) &&
+        !/\b(carrera|calle|avenida|direccion|dirección|telefono|teléfono|sede|sucursal)\b/i.test(snippet);
+      return hasBusinessEvidence && !looksLikeGenericPress;
+    });
+
+    if (relevantResults.length) {
+      const evidence = relevantResults.slice(0, 8).map((result, index) =>
+        String(index + 1) + ". " + result.title + "\nURL: " + result.url +
+        "\nExtracto: " + (result.snippet || "(sin extracto)")
+      ).join("\n\n");
+      const handle = await openChatProviderStream({
+        systemInstruction: systemInstruction +
+          "\n\nBÚSQUEDA LOCAL: devuelve primero la dirección y sedes. Incluye teléfono, horario y web solo si aparecen en las fuentes. Cada dirección debe estar respaldada. No uses titulares periodísticos como prueba de ubicación. Si hay datos contradictorios, indícalo. No inventes información.\n\nRESULTADOS WEB:\n" + evidence,
+        messages: messages.slice(-12).map((message) => ({
+          role: message.role === "assistant" ? "assistant" : "user",
+          content: message.content,
+        })),
+      }, signal);
+      let summary = handle.firstDelta;
+      await onDelta?.(handle.firstDelta);
+      try {
+        while (true) {
+          if (signal.aborted) throw new Error("La búsqueda web se canceló.");
+          const delta = await handle.nextDelta();
+          if (delta === null) { handle.markSuccess(); break; }
+          summary += delta;
+          await onDelta?.(delta);
+        }
+      } catch (cause) {
+        handle.markFailure();
+        throw cause;
+      } finally {
+        await handle.dispose();
+      }
+      if (summary.trim()) return {
+        text: summary.trim(),
+        sources: relevantResults.slice(0, 8).map(({ title, url }) => ({ title, url })),
+      };
+    }
+
+    return {
+      text: "No encontré una ficha comercial verificable de **" + baseName +
+        (city ? " en " + city : "") +
+        "**. Los resultados disponibles no acreditan una dirección, así que prefiero no inventarla.",
+      sources: [],
+    };
+  }
+
   // Prefer Google's native grounding when its key/quota is available.
   const geminiKey = Deno.env.get("GEMINI_API_KEY");
-  if (geminiKey) {
+  if (geminiKey && !isPlaceQuery) {
     try {
       const configuredModel = Deno.env.get("GEMINI_CHAT_MODEL") ?? "gemini-3.8-flash";
       const model = configuredModel.startsWith("models/") ? configuredModel.slice(7) : configuredModel;
@@ -1963,7 +2411,7 @@ async function runGroundedWebSearch(
           }
         }
 
-        if (text) return { text, sources };
+        if (text && (!isPlaceQuery || sources.length > 0)) return { text, sources };
         console.warn("[WEB_SEARCH] Gemini devolvió una respuesta vacía; se intentará respaldo.");
       }
     } catch (cause) {
@@ -1979,7 +2427,7 @@ async function runGroundedWebSearch(
 
   // Second choice: Pollinations' web-grounded Gemini model, using the existing server-only key.
   const pollinationsKey = Deno.env.get("POLLINATIONS_API_KEY");
-  if (pollinationsKey) {
+  if (pollinationsKey && !isPlaceQuery) {
     try {
       const response = await fetchWithTimeout("https://gen.pollinations.ai/v1/chat/completions", {
         method: "POST",
@@ -2050,6 +2498,7 @@ async function runGroundedWebSearch(
     let fallbackText = "";
     try {
       fallbackText = handle.firstDelta;
+      await onDelta?.(handle.firstDelta);
       while (true) {
         if (signal.aborted) throw new Error("La búsqueda web se canceló.");
         const delta = await handle.nextDelta();
@@ -2058,6 +2507,7 @@ async function runGroundedWebSearch(
           break;
         }
         fallbackText += delta;
+        await onDelta?.(delta);
       }
     } catch (cause) {
       handle.markFailure();
@@ -2093,6 +2543,7 @@ async function runGroundedWebSearch(
 
     try {
       summary = handle.firstDelta;
+      await onDelta?.(handle.firstDelta);
       while (true) {
         if (signal.aborted) throw new Error("La búsqueda web se canceló.");
         const delta = await handle.nextDelta();
@@ -2101,6 +2552,7 @@ async function runGroundedWebSearch(
           break;
         }
         summary += delta;
+        await onDelta?.(delta);
       }
     } catch (cause) {
       handle.markFailure();
@@ -2377,12 +2829,39 @@ ${project.description || "Sin descripción todavía."}
 
     if (previewFilesError) throw previewFilesError;
 
+    const previewKind = getPreviewKind(previewFiles ?? []);
+    if (previewKind === "android-native") {
+      const paths = new Set((previewFiles ?? [])
+        .filter((file: any) => file.isDirectory !== true)
+        .map((file: any) => String(file.path ?? file.name ?? "").replace(/\\/g, "/").toLowerCase()));
+      const hasOneOf = (...values: string[]) => values.some((value) => paths.has(value));
+      const missingFiles: string[] = [];
+      if (!hasOneOf("settings.gradle.kts", "settings.gradle")) missingFiles.push("settings.gradle.kts");
+      if (!hasOneOf("build.gradle.kts", "build.gradle")) missingFiles.push("build.gradle.kts");
+      if (!hasOneOf("app/build.gradle.kts", "app/build.gradle")) missingFiles.push("app/build.gradle.kts");
+      if (!hasOneOf("app/src/main/androidmanifest.xml", "src/main/androidmanifest.xml")) missingFiles.push("app/src/main/AndroidManifest.xml");
+      const incomplete = missingFiles.length > 0;
+      return json({
+        previewReady: false,
+        previewUrl: null,
+        previewMode: "native-android",
+        code: incomplete ? "PREVIEW_ANDROID_PROJECT_INCOMPLETE" : "PREVIEW_ANDROID_LOCAL_REQUIRED",
+        missingFiles,
+        projectName: project.name,
+        message: incomplete
+          ? "Coder reconoce un proyecto Android nativo, pero faltan archivos esenciales de Gradle/AndroidManifest. Completa la estructura Android antes de compilarlo. No se mostrará NUMINATION.md como si fuera la aplicación."
+          : "Proyecto Android nativo detectado. El preview debe compilarse con Gradle en un entorno local y ejecutarse en un dispositivo Android conectado o emulador. No se ejecuta dentro de WebView.",
+      });
+    }
+
     const previewReady = isPreviewableProject(previewFiles ?? []);
     if (!previewReady) {
       return json({
         previewReady: false,
         previewUrl: null,
-        message: "No encontramos archivos para la vista previa. Se admite Vite + React, HTML, Python y Markdown.",
+        previewMode: "unsupported",
+        code: "PREVIEW_UNSUPPORTED_PROJECT",
+        message: "No encontramos una entrada web compatible. El preview web admite Vite + React, HTML, Python y Markdown; los proyectos Android nativos usan un flujo de compilación separado.",
       });
     }
 
@@ -3345,6 +3824,9 @@ async function handleCredits(
 
         tier:
           user.tier,
+
+        plan:
+          user.plan,
 
         proExpiresAt:
           profileResult
@@ -7450,7 +7932,10 @@ async function handleAuth(
           profile.role,
 
         tier:
-          profile.tier,
+          user.tier,
+
+        plan:
+          user.plan,
 
         balance:
           credits?.balance ??
@@ -8424,6 +8909,7 @@ type WorkerJobContext = {
     email: string;
     role: string;
     tier: string;
+    plan: PlanName;
     proExpiresAt: string | null;
   };
 };
@@ -8462,13 +8948,19 @@ async function resolveWorkerJobContext(req: Request, path: string): Promise<Work
   if (profileError) throw profileError;
   if (!profile) throw new AuthError("Usuario del trabajo no encontrado", 404);
 
+  const plan = await getEffectivePlan(
+    String(profile.id),
+    String(profile.tier ?? "FREE"),
+    profile.proExpiresAt ? String(profile.proExpiresAt) : null,
+  );
   return {
     job: job as WorkerJobContext["job"],
     user: {
       sub: String(profile.id),
       email: String(profile.email ?? ""),
       role: String(profile.role ?? "USER"),
-      tier: String(profile.tier ?? "FREE"),
+      tier: plan.toUpperCase(),
+      plan,
       proExpiresAt: profile.proExpiresAt ? String(profile.proExpiresAt) : null,
     },
   };
@@ -8567,55 +9059,20 @@ async function handleAI(
   const rateLimitResponse = workerJobContext ? null : await rateLimited(req, user.sub);
   if (rateLimitResponse) return rateLimitResponse;
 
-  if (req.method === "GET" && path === "/ai/jobs") {
-    const url = new URL(req.url);
-    const projectId = url.searchParams.get("projectId")?.trim() ?? "";
-    const requestedLimit = Number.parseInt(url.searchParams.get("limit") ?? "24", 10);
-    const limit = Number.isFinite(requestedLimit)
-      ? Math.min(50, Math.max(1, requestedLimit))
-      : 24;
-
-    // Project ownership is checked before querying the admin client.
+  if (req.method === "GET" && path === "/ai/agent/activity") {
+    const projectId = new URL(req.url).searchParams.get("projectId")?.trim() ?? "";
     if (!projectId || !(await projectOwned(user.sub, projectId))) {
       return error("Proyecto no encontrado o no autorizado", 404);
     }
-
-    const { data: jobs, error: jobsError } = await admin
-      .from("numination_ai_jobs")
-      .select("id,job_type,payload,chat_id,status,attempts,error_code,error_message,created_at,updated_at,started_at,completed_at")
+    const { data: activity, error: activityError } = await admin
+      .from("coder_agent_activity")
+      .select("id,execution_id,project_id,chat_id,executable,args,working_directory,command_label,stdout,stderr,exit_code,duration_ms,status,charged_credits,created_at,updated_at")
       .eq("user_id", user.sub)
       .eq("project_id", projectId)
-      .eq("job_type", "ai.coder")
-      .order("created_at", { ascending: false })
-      .limit(limit);
-    if (jobsError) throw jobsError;
-
-    return json({
-      success: true,
-      items: (jobs ?? []).map((job) => {
-        const payload = job.payload && typeof job.payload === "object" && !Array.isArray(job.payload)
-          ? job.payload as Record<string, unknown>
-          : {};
-        const prompt = typeof payload.prompt === "string"
-          ? payload.prompt.replace(/\s+/g, " ").trim()
-          : "";
-        return {
-          id: job.id,
-          type: job.job_type,
-          chatId: job.chat_id,
-          title: prompt.slice(0, 140) || "Tarea Coder",
-          status: job.status,
-          attempts: job.attempts,
-          error: job.status === "failed"
-            ? { code: job.error_code ?? "AI_JOB_FAILED", message: job.error_message ?? "La tarea no pudo completarse." }
-            : null,
-          createdAt: job.created_at,
-          startedAt: job.started_at,
-          completedAt: job.completed_at,
-          updatedAt: job.updated_at,
-        };
-      }),
-    });
+      .order("created_at", { ascending: true })
+      .limit(100);
+    if (activityError) throw activityError;
+    return json({ success: true, items: activity ?? [] });
   }
 
   if (req.method === "GET" && path.startsWith("/ai/jobs/")) {
@@ -8636,6 +9093,9 @@ async function handleAI(
       status: job.status,
       attempts: job.attempts,
       result: job.status === "completed" ? job.result : null,
+      streamText: job.status === "processing" && job.result && typeof job.result === "object"
+        ? String((job.result as Record<string, unknown>).streamText ?? "")
+        : "",
       error: job.status === "failed"
         ? { code: job.error_code ?? "AI_JOB_FAILED", message: job.error_message ?? "El trabajo no pudo completarse." }
         : null,
@@ -8659,6 +9119,9 @@ async function handleAI(
     if (!validated.success) return error(`Datos inválidos: ${validated.error.message}`, 400);
 
     const { prompt, mode, overthink, webSearch, chatId } = validated.data;
+    if (webSearch && !hasPlanAccess(user, "pro")) {
+      return planRequiredResponse(user, "pro", "web_search");
+    }
     const { data: modeConfig, error: modeError } = await admin
       .from("AiMode")
       .select("id,requiresPro")
@@ -8667,7 +9130,7 @@ async function handleAI(
       .maybeSingle();
     if (modeError) throw modeError;
     if (!modeConfig) return error(`Modo no válido: ${mode}`, 400);
-    if (modeConfig.requiresPro && !isProUser(user)) return error("Este modo requiere Numination Pro.", 403);
+    if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
     if (chatId) {
       const { data: chat, error: chatError } = await admin
@@ -8696,6 +9159,7 @@ async function handleAI(
       projectId: z.string().trim().min(1).max(255),
       chatId: z.string().trim().min(1).max(255).optional(),
       overthink: z.boolean().optional().default(false),
+      localExecutionAvailable: z.boolean().optional().default(false),
       attachments: z.array(z.object({
         name: z.string().trim().min(1).max(255),
         content: z.string().max(MAX_CONTENT_SIZE),
@@ -8703,7 +9167,7 @@ async function handleAI(
     }).safeParse(body);
     if (!validated.success) return error(`Datos inválidos: ${validated.error.message}`, 400);
 
-    const { prompt, projectId, chatId, overthink, attachments } = validated.data;
+    const { prompt, projectId, chatId, overthink, attachments, localExecutionAvailable } = validated.data;
     if (!(await projectOwned(user.sub, projectId))) return error("Proyecto no encontrado o no autorizado", 404);
     const pendingChangeSet = await findPendingCoderChangeSet(user.sub, projectId);
     if (pendingChangeSet) {
@@ -8717,7 +9181,7 @@ async function handleAI(
     if (!isProUser(user)) {
       const attachmentBytes = attachments.reduce((total, item) => total + item.content.length, 0);
       if (prompt.length > 3000 || attachments.length > 3 || attachmentBytes > 30000) {
-        return error("Coder Free está limitado a prompts de 3.000 caracteres y hasta 3 adjuntos / 30 KB. Pro y Ultimate amplían estos límites.", 403);
+        return planRequiredResponse(user, "pro", "coder_extended");
       }
     }
 
@@ -8729,7 +9193,7 @@ async function handleAI(
       .maybeSingle();
     if (modeError) throw modeError;
     if (!modeConfig) return error("El modo Coder no está habilitado.", 503);
-    if (modeConfig.requiresPro && !isProUser(user)) return error("Este modo requiere Numination Pro.", 403);
+    if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
     if (chatId) {
       const { data: chat, error: chatError } = await admin
@@ -8745,9 +9209,9 @@ async function handleAI(
     }
 
     const creditState = await ensureCredits(user.sub);
-    if (Number(creditState.balance ?? 0) < 10) return error("Créditos insuficientes", 402);
+    if (Number(creditState.balance ?? 0) < 140) return error("Coder necesita 140 créditos para generar una respuesta.", 402);
     return await enqueueAiJob(req, user, "ai.coder", {
-      prompt, projectId, ...(chatId ? { chatId } : {}), overthink, attachments,
+      prompt, projectId, ...(chatId ? { chatId } : {}), overthink, attachments, localExecutionAvailable,
     }, chatId ?? null, projectId);
   }
 
@@ -8758,51 +9222,154 @@ async function handleAI(
   if (path === "/ai/agent/execute" && req.method === "POST") {
     const body = await readJson(req);
     const validated = z.object({
-      action: z.string().trim().min(1).max(80),
-      path: z.string().trim().max(1000).optional(),
-      command: z.string().max(10000).optional(),
-      content: z.string().max(20000).optional(),
+      action: z.enum(["prepare", "started", "finish", "cancel"]),
+      executionId: z.string().uuid(),
+      projectId: z.string().trim().min(1).max(255),
+      chatId: z.string().trim().min(1).max(255).optional(),
+      executable: z.string().trim().min(1).max(100).optional(),
+      args: z.array(z.string().max(2000)).max(80).optional().default([]),
+      cwd: z.string().trim().max(1000).optional().default("."),
+      stdout: z.string().max(20000).optional().default(""),
+      stderr: z.string().max(20000).optional().default(""),
+      exitCode: z.number().int().min(-1).max(255).optional(),
+      durationMs: z.number().int().min(0).max(3600000).optional().default(0),
     }).safeParse(body);
+    if (!validated.success) return error("Datos inválidos: " + validated.error.message, 400);
+    const input = validated.data;
+    if (input.action === "prepare" && !hasPlanAccess(user, "max")) {
+      return planRequiredResponse(user, "max", "ai_agents");
+    }
+    if (!(await projectOwned(user.sub, input.projectId))) return error("Proyecto no encontrado o no autorizado", 404);
 
-    if (!validated.success) {
-      return error(`Datos inválidos: ${validated.error.message}`, 400);
+    if (input.chatId) {
+      const { data: chat, error: chatError } = await admin
+        .from("Chat")
+        .select("id,mode,projectId,isGhost")
+        .eq("id", input.chatId)
+        .eq("userId", user.sub)
+        .maybeSingle();
+      if (chatError) throw chatError;
+      if (!chat || chat.mode !== "coder" || chat.projectId !== input.projectId || chat.isGhost) {
+        return error("Chat Coder no encontrado o no autorizado", 404);
+      }
     }
 
-    const { action, path: actionPath, command, content } = validated.data;
-    await ensureCredits(user.sub);
+    const { data: existing, error: existingError } = await admin
+      .from("coder_agent_activity")
+      .select("id,status,charged_credits")
+      .eq("user_id", user.sub)
+      .eq("execution_id", input.executionId)
+      .maybeSingle();
+    if (existingError) throw existingError;
 
-    const reservationId = crypto.randomUUID();
-    const remainingCredits = await reserveAiCredit(user.sub, "AGENT_EXECUTE", reservationId);
-    if (remainingCredits === null) return error("Créditos insuficientes", 402);
+    if (input.action === "prepare") {
+      if (!input.executable || !validateAgentCommand(input.executable, input.args, input.cwd)) {
+        return error("Comando no permitido por la política de ejecución local.", 400);
+      }
+      if (existing) {
+        return json({
+          success: true,
+          executionId: input.executionId,
+          status: existing.status,
+          chargedCredits: Number(existing.charged_credits ?? 0),
+          duplicate: true,
+        });
+      }
 
-    let creditCommitted = false;
-    try {
-      const { error: auditError } = await admin.from("AuditLog").insert({
-        actorId: user.sub,
-        action: "AGENT_EXECUTE",
-        details: `Acción ${action}${actionPath ? ` en ${actionPath}` : ""}${command ? ` comando_len=${command.length}` : ""}${content ? ` content_len=${content.length}` : ""}`,
-      });
-      if (auditError) throw auditError;
-
-      await commitAiCredit(reservationId);
-      creditCommitted = true;
-
-      return json({
-        success: true,
-        mode: "agent_execute",
-        response: `Acción ${action} registrada correctamente.`,
-        actions: [],
-        remainingCredits,
-        memorySaved: false,
-        memoryId: null,
-        memoryTitle: null,
-        memoryContent: null,
-        memoryIndexed: false,
-        timestamp: new Date().toISOString(),
-      });
-    } finally {
-      if (!creditCommitted) await safeRefundAiCredit(reservationId);
+      await ensureCredits(user.sub);
+      const baseReservation = await reserveAiCredit(user.sub, "AI_AGENT_COMMAND", input.executionId);
+      if (baseReservation === null) return error("Créditos insuficientes para ejecutar el comando.", 402);
+      let rowCreated = false;
+      try {
+        const remainingCredits = await settleAiCreditFixed(input.executionId, 20);
+        if (remainingCredits === null) {
+          await safeRefundAiCredit(input.executionId);
+          return error("Necesitas 20 créditos para ejecutar este comando.", 402);
+        }
+        const redactedArgs = input.args.map((value, index) =>
+          index > 0 && /token|password|secret|api[-_]?key/i.test(input.args[index - 1])
+            ? "[REDACTED]"
+            : value.replace(/(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,})/g, "[REDACTED]")
+        );
+        const commandLabel = [input.executable, ...redactedArgs].join(" ").slice(0, 1200);
+        const { error: insertError } = await admin.from("coder_agent_activity").insert({
+          id: input.executionId,
+          user_id: user.sub,
+          project_id: input.projectId,
+          chat_id: input.chatId ?? null,
+          execution_id: input.executionId,
+          executable: input.executable,
+          args: redactedArgs,
+          working_directory: input.cwd,
+          command_label: commandLabel,
+          status: "reserved",
+          charged_credits: 20,
+        });
+        if (insertError) throw insertError;
+        rowCreated = true;
+        return json({
+          success: true,
+          executionId: input.executionId,
+          status: "reserved",
+          chargedCredits: 20,
+          remainingCredits,
+        });
+      } catch (cause) {
+        if (!rowCreated) await safeRefundAiCredit(input.executionId);
+        throw cause;
+      }
     }
+
+    if (!existing) return error("No existe una reserva para este comando.", 404);
+
+    if (input.action === "started") {
+      if (existing.status === "reserved") {
+        await commitAiCredit(input.executionId);
+        const { error: updateError } = await admin.from("coder_agent_activity")
+          .update({ status: "running", updated_at: new Date().toISOString() })
+          .eq("id", input.executionId)
+          .eq("user_id", user.sub)
+          .eq("status", "reserved");
+        if (updateError) throw updateError;
+      }
+      return json({ success: true, executionId: input.executionId, status: "running", chargedCredits: 20 });
+    }
+
+    if (input.action === "cancel") {
+      if (existing.status === "reserved") {
+        await safeRefundAiCredit(input.executionId);
+        const { error: cancelError } = await admin.from("coder_agent_activity")
+          .update({ status: "cancelled", charged_credits: 0, updated_at: new Date().toISOString() })
+          .eq("id", input.executionId)
+          .eq("user_id", user.sub)
+          .eq("status", "reserved");
+        if (cancelError) throw cancelError;
+        return json({ success: true, executionId: input.executionId, status: "cancelled", chargedCredits: 0 });
+      }
+      return json({ success: true, executionId: input.executionId, status: existing.status, chargedCredits: Number(existing.charged_credits ?? 20) });
+    }
+
+    if (input.action === "finish") {
+      if (existing.status === "cancelled") return error("El comando fue cancelado antes de iniciarse.", 409);
+      if (existing.status === "reserved") await commitAiCredit(input.executionId);
+      const finalStatus = input.exitCode === 0 ? "completed" : "failed";
+      const { error: finishError } = await admin.from("coder_agent_activity")
+        .update({
+          status: finalStatus,
+          stdout: redactAgentOutput(input.stdout),
+          stderr: redactAgentOutput(input.stderr),
+          exit_code: input.exitCode ?? -1,
+          duration_ms: input.durationMs,
+          charged_credits: 20,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", input.executionId)
+        .eq("user_id", user.sub);
+      if (finishError) throw finishError;
+      return json({ success: true, executionId: input.executionId, status: finalStatus, chargedCredits: 20 });
+    }
+
+    return error("Acción de agente no reconocida.", 400);
   }
 
   // ----------------------------------------------------------
@@ -9031,17 +9598,7 @@ async function handleAI(
         );
       }
 
-      if (
-        modeConfig.requiresPro &&
-        !isProUser(
-          user,
-        )
-      ) {
-        return error(
-          "Este modo requiere Numination Pro.",
-          403,
-        );
-      }
+      if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
       if (
         projectId &&
@@ -9888,7 +10445,7 @@ async function handleAI(
   // AI CODER
   // ----------------------------------------------------------
 
-
+  
 async function loadGitHubCoderContext(
   userId: string,
   prompt: string,
@@ -10067,6 +10624,7 @@ if (
       projectId: z.string().trim().min(1).max(255),
       chatId: z.string().trim().min(1).max(255).optional(),
       overthink: z.boolean().optional().default(false),
+      localExecutionAvailable: z.boolean().optional().default(false),
       attachments: z.array(
         z.object({
           name: z.string().trim().min(1).max(255),
@@ -10084,6 +10642,7 @@ if (
       projectId,
       overthink,
       attachments,
+      localExecutionAvailable,
     } = validated.data;
 
     let chatId = validated.data.chatId;
@@ -10105,10 +10664,7 @@ if (
     if (!isProUser(user)) {
       const attachmentBytes = attachments.reduce((total, item) => total + item.content.length, 0);
       if (prompt.length > 3000 || attachments.length > 3 || attachmentBytes > 30000) {
-        return error(
-          "Coder Free está limitado a prompts de 3.000 caracteres y hasta 3 adjuntos / 30 KB. Pro y Ultimate amplían estos límites.",
-          403,
-        );
+        return planRequiredResponse(user, "pro", "coder_extended");
       }
     }
 
@@ -10151,9 +10707,7 @@ if (
 
     if (modeError) throw modeError;
     if (!modeConfig) return error("El modo Coder no está habilitado.", 503);
-    if (modeConfig.requiresPro && !isProUser(user)) {
-      return error("Este modo requiere Numination Pro.", 403);
-    }
+    if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
     const { data: project, error: projectError } = await admin
       .from("Project")
@@ -10234,16 +10788,49 @@ if (
       .join("\n\n")
       .slice(0, githubContext ? 75000 : 120000);
 
+    const coderUserContext = [
+      ...history.filter((message) => message.role === "user").map((message) => message.content),
+      prompt,
+    ].join("\n\n");
+    const coderFilePaths = (projectFiles ?? []).map((file: any) => String(file.path ?? ""));
+    const selectedCoderSkills = getRelevantCoderSkills(
+      prompt,
+      coderFilePaths,
+      localExecutionAvailable,
+    );
+    const uiDesignSkills = getRelevantUIDesignSkills(prompt, coderFilePaths);
+    const officialEmilSkills = getRelevantEmilSkills(coderUserContext, coderFilePaths);
+    const localExecutionInstruction = localExecutionAvailable
+      ? [
+          "LOCAL EXECUTION AVAILABLE: Numination Desktop can run structured commands in the selected local project directory.",
+          "Return commands as objects with executable, args, cwd, summary and timeoutMs. Never return a shell command string.",
+          "Do not use shell, bash, sh, cmd, PowerShell, pipes, redirections, && or command substitution. Use only the allowed executable names and a separate args array.",
+          "cwd must be relative to the project workspace, without .. or absolute paths.",
+          "Never propose destructive commands, system administration, remote publishing or remote Git operations. Install/build commands must be necessary for the requested result.",
+          "Do not claim a command has run; the desktop runtime will show its real output and duration.",
+          "Return commands: [] when execution is unnecessary.",
+        ].join("\n")
+      : "NO LOCAL EXECUTION: return commands: [] and work only with the supplied project sandbox.";
     const systemInstruction = [
       "Proyecto: " + String(project.name),
       "Descripción: " + String(project.description ?? ""),
       "Trabaja únicamente con los archivos disponibles del sandbox.",
-      "Devuelve un JSON válido con las claves response, files y deleted.",
+      "Devuelve un JSON válido con las claves response, files, deleted y commands.",
+      "STREAMING: response DEBE ser la primera propiedad del objeto JSON, antes de files, deleted y commands. Escribe primero la respuesta visible y después los archivos completos.",
       "Para files, devuelve el contenido COMPLETO de cada archivo que cambie o cree.",
       "Para deleted, devuelve únicamente rutas que realmente deban eliminarse.",
+      "commands debe contener solo herramientas estructuradas necesarias; nunca una cadena de shell.",
       "Esto es una PROPUESTA: no afirmes que los archivos ya fueron aplicados. El backend guardará el diff pendiente y esperará aprobación explícita del usuario.",
-      "Nunca uses rutas absolutas, .. ni barras invertidas.",
+      "Nunca uses rutas absolutas, .. ni barras invertidas en rutas de archivos o cwd.",
       "Conserva el código existente salvo donde el usuario pidió cambios.",
+      "INTEGRACIÓN OBLIGATORIA: identifica el punto de entrada real y sigue la cadena hasta la pantalla. En Vite + React sigue index.html -> src/main -> App/Router. Toda página o componente nuevo debe importarse y renderizarse o registrarse en esa cadena; no entregues componentes huérfanos ni estilos sin conectar.",
+      "POLÍTICA DE ELIMINACIÓN: deleted debe ser [] salvo que el mensaje ACTUAL del usuario pida explícitamente borrar/eliminar/quitar archivos. Un «sí», «ok», «ll», «vuelve a hacerlo» o una inferencia del modelo no autorizan borrados. No borres un archivo por parecer inválido: conserva el archivo y repara su contenido, o pide autorización.",
+      "VERIFICACIÓN: antes de responder, comprueba imports relativos, rutas, archivos de entrada, referencias CSS y que la funcionalidad nueva sea alcanzable desde la pantalla principal o router. Si no hay ejecución local, no afirmes que compiló o que pasó pruebas.",
+      "VISTA INICIAL: revisa también las solicitudes anteriores. Si el usuario pidió que una página aparezca al abrir el preview, actualiza App/router para que sea la vista inicial real; no la dejes detrás de un botón con useState(false).",
+      localExecutionInstruction,
+      selectedCoderSkills.content,
+      uiDesignSkills.content,
+      officialEmilSkills.content,
       overthink
         ? "MODO SOBRE-PENSAR ACTIVO: revisa arquitectura, dependencias, errores potenciales y efectos secundarios con más profundidad. No expongas razonamiento interno paso a paso."
         : "",
@@ -10273,7 +10860,44 @@ if (
     };
 
     const aiProcessingStartedAt = performance.now();
-    let coderResponse = await runCoder(coderRequest);
+    let decodeResponseDelta = createJsonStringFieldDecoder("response");
+    let streamedResponseText = "";
+    let lastProgressWriteAt = 0;
+    let progressWrite = Promise.resolve();
+    const publishCoderDelta = async (rawDelta: string) => {
+      const visibleDelta = decodeResponseDelta(rawDelta);
+      if (!visibleDelta) return;
+      streamedResponseText += visibleDelta;
+      if (!workerJobContext || Date.now() - lastProgressWriteAt < 400) return;
+      lastProgressWriteAt = Date.now();
+      const snapshot = streamedResponseText;
+      progressWrite = progressWrite.then(async () => {
+        const { error: progressError } = await admin
+          .from("numination_ai_jobs")
+          .update({
+            result: { streamText: snapshot },
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", workerJobContext.job.id)
+          .eq("status", "processing");
+        if (progressError) {
+          console.warn("[CODER_STREAM] No se pudo publicar el progreso:", progressError.message);
+        }
+      });
+    };
+    let coderResponse = await runCoder(coderRequest, [], publishCoderDelta);
+    if (workerJobContext && streamedResponseText) {
+      const snapshot = streamedResponseText;
+      progressWrite = progressWrite.then(async () => {
+        const { error: progressError } = await admin
+          .from("numination_ai_jobs")
+          .update({ result: { streamText: snapshot }, updated_at: new Date().toISOString() })
+          .eq("id", workerJobContext.job.id)
+          .eq("status", "processing");
+        if (progressError) console.warn("[CODER_STREAM] No se pudo guardar el último fragmento:", progressError.message);
+      });
+      await progressWrite;
+    }
     let raw = coderResponse.text.trim();
     if (!raw) {
       return error("Coder devolvió una respuesta vacía.", 503);
@@ -10283,6 +10907,10 @@ if (
     try {
       parsed = parseCoderOutput(raw);
     } catch (parseError) {
+      if (streamedResponseText.length > 0) {
+        console.error("[CODER_STREAM] El modelo transmitió texto, pero su objeto final no pudo validarse.");
+        return error("Coder transmitió una respuesta incompleta. No se aplicaron cambios al proyecto.", 502);
+      }
       const failedProvider = coderResponse.provider;
       console.warn("[CODER] salida sin JSON válido; intentando proveedor alternativo", {
         provider: failedProvider,
@@ -10300,15 +10928,15 @@ if (
       try {
         coderResponse = await runCoder({
           systemInstruction: systemInstruction +
-            "\n\nREGLA DE SALIDA PRIORITARIA: ejecuta la solicitud original y devuelve ÚNICAMENTE un objeto JSON válido con response, files y deleted. No describas la página ni uses Markdown.",
+            "\n\nREGLA DE SALIDA PRIORITARIA: ejecuta la solicitud original y devuelve ÚNICAMENTE un objeto JSON válido con response, files, deleted y commands. La primera propiedad debe ser response; después files, deleted y commands. No describas la página ni uses Markdown.",
           messages: [
             ...coderRequest.messages,
             {
               role: "user",
-              content: "Tu respuesta anterior no cumplió el contrato JSON. Reintenta la solicitud original anterior. Devuelve exclusivamente el objeto JSON con las claves response, files y deleted; files debe contener los archivos completos que realmente cambien.",
+              content: "Tu respuesta anterior no cumplió el contrato JSON. Reintenta la solicitud original anterior. Devuelve exclusivamente el objeto JSON con las claves response, files, deleted y commands; files debe contener los archivos completos que realmente cambien y commands debe ser una lista estructurada o estar vacía.",
             },
           ],
-        }, triedProviders);
+        }, triedProviders, publishCoderDelta);
         raw = coderResponse.text.trim();
         if (!raw) throw new Error("El proveedor alternativo devolvió una respuesta vacía.");
         parsed = parseCoderOutput(raw);
@@ -10330,11 +10958,121 @@ if (
         }),
       ).max(100),
       deleted: z.array(z.string().min(1).max(1000)).max(100).default([]),
+      commands: z.array(z.object({
+        executable: z.string().trim().min(1).max(100),
+        args: z.array(z.string().max(2000)).max(80).default([]),
+        cwd: z.string().trim().max(1000).optional().default("."),
+        summary: z.string().trim().max(180).optional().default("Ejecutando tarea de desarrollo"),
+        timeoutMs: z.number().int().min(1000).max(600000).optional().default(120000),
+      })).max(12).default([]),
     });
 
-    const coderResult = coderResultSchema.safeParse(parsed);
+    let coderResult = coderResultSchema.safeParse(parsed);
     if (!coderResult.success) {
       return error("La respuesta de Coder no tiene un formato válido.", 502);
+    }
+
+    let integrityIssues = getCoderProposalIntegrityIssues(
+      prompt,
+      projectFiles ?? [],
+      coderResult.data.files,
+      coderResult.data.deleted,
+      coderUserContext,
+    );
+
+    // Una sola reparación automática: integra las pantallas nuevas y bloquea
+    // eliminaciones que el mensaje actual del usuario no haya pedido.
+    if (integrityIssues.length > 0) {
+      console.warn("[CODER_INTEGRITY] Propuesta incompleta; solicitando reparación.", integrityIssues);
+      try {
+        await progressWrite;
+        streamedResponseText = "";
+        decodeResponseDelta = createJsonStringFieldDecoder("response");
+        lastProgressWriteAt = 0;
+        if (workerJobContext) {
+          const { error: resetProgressError } = await admin
+            .from("numination_ai_jobs")
+            .update({ result: { streamText: "" }, updated_at: new Date().toISOString() })
+            .eq("id", workerJobContext.job.id)
+            .eq("status", "processing");
+          if (resetProgressError) {
+            console.warn("[CODER_INTEGRITY] No se pudo reiniciar el texto parcial:", resetProgressError.message);
+          }
+        }
+
+        const repairRequest = {
+          systemInstruction: systemInstruction + "\n\nGATE DE INTEGRIDAD: la propuesta anterior no estaba completa. Corrige todos los problemas enumerados. No te limites a describirlos; modifica los archivos completos para entregar un resultado funcional e integrado. Conserva todos los archivos ajenos al pedido. deleted debe ser [] salvo solicitud explícita de borrado en el mensaje actual.",
+          messages: [
+            ...coderRequest.messages,
+            { role: "assistant" as const, content: raw },
+            {
+              role: "user" as const,
+              content: [
+                "La validación automática detectó estos problemas:",
+                ...integrityIssues.map((issue) => "- " + issue),
+                "Revisa otra vez el árbol de archivos y corrige la propuesta completa.",
+                "En Vite + React conecta cada pantalla nueva desde src/main y App/Router; no dejes componentes huérfanos.",
+                "Si el historial pide abrir el preview directamente en esta página, modifica App/router y hazla la vista inicial; no la ocultes detrás de un botón ni de useState(false).",
+                "Devuelve exclusivamente el JSON completo con response, files, deleted y commands.",
+                "No declares la tarea terminada ni afirmes pruebas o compilación si no las ejecutaste.",
+              ].join("\n"),
+            },
+          ],
+        };
+        coderResponse = await runCoder(repairRequest, [coderResponse.provider], publishCoderDelta);
+        raw = coderResponse.text.trim();
+        if (!raw) throw new Error("El modelo de reparación devolvió una respuesta vacía.");
+        parsed = parseCoderOutput(raw);
+        coderResult = coderResultSchema.safeParse(parsed);
+        if (!coderResult.success) {
+          return error("La reparación de Coder no produjo una propuesta válida. No se aplicaron cambios.", 502);
+        }
+        integrityIssues = getCoderProposalIntegrityIssues(
+          prompt,
+          projectFiles ?? [],
+          coderResult.data.files,
+          coderResult.data.deleted,
+        );
+        if (integrityIssues.length > 0) {
+          console.error("[CODER_INTEGRITY] La propuesta sigue incompleta después de la reparación.", integrityIssues);
+          return json({
+            error: "Coder no pudo completar una propuesta integrada. No se guardó ningún cambio.",
+            code: "CODER_INCOMPLETE_PROPOSAL",
+            retryable: true,
+            issues: integrityIssues,
+          }, 422);
+        }
+
+        if (workerJobContext && streamedResponseText) {
+          const finalSnapshot = streamedResponseText;
+          progressWrite = progressWrite.then(async () => {
+            const { error: progressError } = await admin
+              .from("numination_ai_jobs")
+              .update({ result: { streamText: finalSnapshot }, updated_at: new Date().toISOString() })
+              .eq("id", workerJobContext.job.id)
+              .eq("status", "processing");
+            if (progressError) console.warn("[CODER_STREAM] No se pudo guardar la respuesta reparada:", progressError.message);
+          });
+          await progressWrite;
+        }
+      } catch (repairError) {
+        console.error("[CODER_INTEGRITY] Falló la reparación:", repairError instanceof Error ? repairError.message : "error desconocido");
+        return json({
+          error: "La propuesta inicial estaba incompleta y Coder no pudo repararla. No se guardó ningún cambio.",
+          code: "CODER_INTEGRITY_REPAIR_FAILED",
+          retryable: true,
+        }, 502);
+      }
+    }
+
+    if (!localExecutionAvailable && coderResult.data.commands.length > 0) {
+      console.warn("[CODER] Se descartaron comandos porque no hay workspace local conectado.");
+      coderResult.data.commands = [];
+    }
+    for (const command of coderResult.data.commands) {
+      if (!validateAgentCommand(command.executable, command.args, command.cwd ?? ".")) {
+        return error("Coder propuso un comando fuera de la política de ejecución local.", 502);
+      }
     }
     if (isUnavailableAiPlaceholder(coderResult.data.response)) {
       return json({
@@ -10349,7 +11087,7 @@ if (
       return error("Solicitud cancelada", 499);
     }
 
-    const coderSettledBalance = await settleAiCredit(creditReservationId, aiProcessingStartedAt);
+    const coderSettledBalance = await settleAiCreditFixed(creditReservationId, 140);
     if (coderSettledBalance === null) {
       return error("No tienes créditos suficientes para completar esta operación de Coder.", 402);
     }
@@ -10501,6 +11239,8 @@ if (
       assistantMessageId,
       changedFiles,
       deletedFiles: proposedDeleted,
+      commands: coderResult.data.commands,
+      skillsUsed: [...selectedCoderSkills.names, ...uiDesignSkills.names, ...officialEmilSkills.names],
       changeSetId,
       changesPendingApproval: changeSetId !== null,
       changeSetUrl: changeSetId
@@ -10609,8 +11349,12 @@ if (
       overthink,
     } =
       validated.data;
+    if (validated.data.webSearch && !hasPlanAccess(user, "pro")) {
+      return planRequiredResponse(user, "pro", "web_search");
+    }
     const hasLinkedWebPageUrl = Boolean(extractWebPageUrl(prompt));
-    const autoSearchWeb = validated.data.webSearch || (!hasLinkedWebPageUrl && shouldAutomaticallySearchWeb(prompt));
+    const autoSearchWeb = hasPlanAccess(user, "pro") &&
+      (validated.data.webSearch || (!hasLinkedWebPageUrl && shouldAutomaticallySearchWeb(prompt)));
 
     const token =
       accessToken(req);
@@ -10643,17 +11387,7 @@ if (
       );
     }
 
-    if (
-      modeConfig.requiresPro &&
-      !isProUser(
-        user,
-      )
-    ) {
-      return error(
-        "Este modo requiere Numination Pro.",
-        403,
-      );
-    }
+    if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
     const modeModel =
       String(
@@ -10671,6 +11405,8 @@ if (
       getRelevantSkillsContent(
         prompt,
       );
+    const uiDesignSkills = getRelevantUIDesignSkills(prompt);
+    const officialEmilSkills = getRelevantEmilSkills(prompt);
 
     const chatLeaseId = crypto.randomUUID();
     const chatLeaseKey = chatId ? `chat:${user.sub}:${chatId}` : null;
@@ -10732,6 +11468,8 @@ if (
     let systemInstruction = [
       modePrompt,
       skillsContent,
+      uiDesignSkills.content,
+      officialEmilSkills.content,
       memoryContext,
       overthinkInstruction,
       CHAT_SKILL,
@@ -10864,6 +11602,44 @@ if (
       const linkedPageContext = buildLinkedPageContext(linkedPage);
       if (linkedPageContext) systemInstruction += "\n\n" + linkedPageContext;
 
+      let streamedChatText = "";
+      let lastProgressWriteAt = 0;
+      let lastPublishedChatText = "";
+      let progressWrite = Promise.resolve();
+      const queueChatProgressSnapshot = (snapshot: string) => {
+        lastPublishedChatText = snapshot;
+        progressWrite = progressWrite.then(async () => {
+          const { error: progressError } = await admin
+            .from("numination_ai_jobs")
+            .update({
+              result: { streamText: snapshot },
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", workerJobContext!.job.id)
+            .eq("status", "processing");
+          if (progressError) {
+            console.warn("[CHAT_STREAM] No se pudo publicar el progreso:", progressError.message);
+          }
+        });
+      };
+      const publishChatDelta = (delta: string) => {
+        if (!workerJobContext || !delta) return;
+        streamedChatText += delta;
+        if (Date.now() - lastProgressWriteAt < 400) return;
+        lastProgressWriteAt = Date.now();
+        queueChatProgressSnapshot(streamedChatText);
+      };
+      const flushChatProgress = async () => {
+        if (
+          workerJobContext &&
+          streamedChatText &&
+          streamedChatText !== lastPublishedChatText
+        ) {
+          queueChatProgressSnapshot(streamedChatText);
+        }
+        await progressWrite;
+      };
+
     let responseText = "";
     let providerUsed = modeModel;
     if (connectorTurn) {
@@ -10879,6 +11655,7 @@ if (
             content: message.content,
           })),
           req.signal,
+          workerJobContext ? publishChatDelta : undefined,
         );
         responseText = grounded.text;
         if (grounded.sources.length > 0) {
@@ -10893,6 +11670,36 @@ if (
           return error("CUSTOM_MODEL_URL no configurado", 500);
         }
         responseText = await callCustomModel(prompt, systemInstruction, mode);
+      } else if (workerJobContext) {
+        const chatStream = await openChatProviderStream({
+          systemInstruction,
+          messages: modelMessages.map((message) => ({
+            role: message.role === "assistant" ? "assistant" : "user",
+            content: message.content,
+          })),
+        }, req.signal);
+        providerUsed = chatStream.provider;
+        try {
+          responseText = chatStream.firstDelta;
+          publishChatDelta(chatStream.firstDelta);
+          while (true) {
+            if (req.signal.aborted) throw new Error("Solicitud cancelada.");
+            const delta = await chatStream.nextDelta();
+            if (delta === null) {
+              chatStream.markSuccess();
+              break;
+            }
+            responseText += delta;
+            publishChatDelta(delta);
+          }
+        } catch (streamError) {
+          chatStream.markFailure();
+          await flushChatProgress();
+          throw streamError;
+        } finally {
+          await chatStream.dispose();
+        }
+        await flushChatProgress();
       } else {
         const aiResult = await runChat(modeModel, {
           systemInstruction,
@@ -10910,6 +11717,7 @@ if (
         "[AI] todos los proveedores fallaron:",
         err instanceof Error ? err.message : "error desconocido",
       );
+      await flushChatProgress();
       return json({
         error: "La IA no respondió o sus proveedores están temporalmente indisponibles. Inténtalo de nuevo en unos segundos.",
         code: "AI_TEMPORARILY_UNAVAILABLE",
@@ -10920,6 +11728,13 @@ if (
     }
 
     responseText = appendLinkedPageSource(responseText, linkedPage);
+    if (workerJobContext && streamedChatText) {
+      const publishedPrefix = streamedChatText.trim();
+      if (publishedPrefix && responseText.startsWith(publishedPrefix)) {
+        publishChatDelta(responseText.slice(publishedPrefix.length));
+      }
+    }
+    await flushChatProgress();
 
     if (isUnavailableAiPlaceholder(responseText)) {
       console.warn("[AI] Se descartó una respuesta de caída del proveedor antes de liquidar créditos.");
@@ -11167,8 +11982,12 @@ if (
       webSearch,
     } =
       validated.data;
+    if (webSearch && !hasPlanAccess(user, "pro")) {
+      return planRequiredResponse(user, "pro", "web_search");
+    }
     const hasLinkedWebPageUrl = Boolean(extractWebPageUrl(prompt));
-    const shouldSearchWeb = webSearch || (!hasLinkedWebPageUrl && shouldAutomaticallySearchWeb(prompt));
+    const shouldSearchWeb = hasPlanAccess(user, "pro") &&
+      (webSearch || (!hasLinkedWebPageUrl && shouldAutomaticallySearchWeb(prompt)));
 
     const token =
       accessToken(req);
@@ -11201,17 +12020,7 @@ if (
       );
     }
 
-    if (
-      modeConfig.requiresPro &&
-      !isProUser(
-        user,
-      )
-    ) {
-      return error(
-        "Este modo requiere Numination Pro.",
-        403,
-      );
-    }
+    if (modeConfig.requiresPro && !hasPlanAccess(user, "pro")) return planRequiredResponse(user, "pro", "advanced_model");
 
     const modeModel =
       String(
@@ -11709,25 +12518,46 @@ if (
   if (req.method === "POST" && path.startsWith("/messages/") && path.endsWith("/edit")) {
     const rawMessageId = path.slice("/messages/".length, -"/edit".length);
     let messageId: string;
-    try { messageId = decodeURIComponent(rawMessageId); }
-    catch { return error("Identificador de mensaje inválido.", 400); }
+    try {
+      messageId = decodeURIComponent(rawMessageId);
+    } catch {
+      return error("Identificador de mensaje inválido.", 400);
+    }
     if (!messageId || messageId.length > 255) return error("Identificador de mensaje inválido.", 400);
+
     const body = await readJson(req);
-    const validated = z.object({ content: z.string().trim().min(1).max(10000) }).safeParse(body);
+    const validated = z.object({
+      content: z.string().trim().min(1).max(10000),
+    }).safeParse(body);
     if (!validated.success) return error("El mensaje debe contener entre 1 y 10.000 caracteres.", 400);
+
     const { data: message, error: messageError } = await admin
-      .from("Message").select("id,chatId,role").eq("id", messageId).maybeSingle();
+      .from("Message")
+      .select("id,chatId,role")
+      .eq("id", messageId)
+      .maybeSingle();
     if (messageError) throw messageError;
     if (!message || message.role !== "user") return error("Mensaje de usuario no encontrado.", 404);
+
     const { data: chat, error: chatError } = await admin
-      .from("Chat").select("id,userId").eq("id", message.chatId).eq("userId", user.sub).maybeSingle();
+      .from("Chat")
+      .select("id,userId")
+      .eq("id", message.chatId)
+      .eq("userId", user.sub)
+      .maybeSingle();
     if (chatError) throw chatError;
     if (!chat) return error("No tienes permiso para editar este mensaje.", 404);
+
     const { data: updated, error: updateError } = await admin
-      .from("Message").update({ content: validated.data.content })
-      .eq("id", messageId).eq("chatId", message.chatId).eq("role", "user")
-      .select("id,chatId,role,content,createdAt").single();
+      .from("Message")
+      .update({ content: validated.data.content })
+      .eq("id", messageId)
+      .eq("chatId", message.chatId)
+      .eq("role", "user")
+      .select("id,chatId,role,content,createdAt")
+      .single();
     if (updateError) throw updateError;
+
     return json({ success: true, message: updated, regenerated: false });
   }
 
@@ -11777,6 +12607,7 @@ if (
         p_note: note ?? null,
       },
     );
+
     if (feedbackError) throw feedbackError;
     const feedback = Array.isArray(feedbackRows) ? feedbackRows[0] : feedbackRows;
     if (!feedback?.id) throw new Error("No se pudo confirmar la valoración guardada.");
@@ -12219,103 +13050,120 @@ async function handleLocationServices(
 
   if (path === "/location/places/autocomplete") {
     const input = String(body.input ?? "").trim();
-    const sessionToken = String(body.sessionToken ?? "").trim();
     if (input.length < 2 || input.length > 120) {
       return error("Escribe al menos dos caracteres para buscar una dirección.", 400);
     }
-    if (sessionToken.length < 16 || sessionToken.length > 180) {
-      return error("La sesión de búsqueda de direcciones no es válida.", 400);
-    }
 
-    const apiKey = Deno.env.get("GOOGLE_MAPS_API_KEY");
-    if (!apiKey) {
-      return error("Falta configurar GOOGLE_MAPS_API_KEY en los secretos de Supabase.", 503);
-    }
-
+    // Photon consulta datos abiertos de OpenStreetMap; no necesita API key.
     try {
-      const upstream = await fetchWithTimeout(
-        "https://places.googleapis.com/v1/places:autocomplete",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "X-Goog-Api-Key": apiKey,
-            "X-Goog-FieldMask": "suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat.mainText.text,suggestions.placePrediction.structuredFormat.secondaryText.text",
-          },
-          body: JSON.stringify({
-            input,
-            sessionToken,
-            languageCode: body.language === "en" ? "en" : "es",
-            regionCode: "CO",
-            includeQueryPredictions: false,
-          }),
+      const searchUrl = new URL("https://photon.komoot.io/api/");
+      searchUrl.searchParams.set("q", input);
+      searchUrl.searchParams.set("lang", body.language === "en" ? "en" : "es");
+      searchUrl.searchParams.set("limit", "8");
+      const upstream = await fetchWithTimeout(searchUrl, {
+        method: "GET",
+        headers: {
+          "Accept": "application/geo+json, application/json",
+          "User-Agent": "Numination/1.0 (https://www.numination.app)",
         },
-        10_000,
-      );
-      const payload = await upstream.json().catch(() => ({})) as Record<string, unknown>;
+      }, 10_000);
       if (!upstream.ok) {
-        console.error("[LOCATION_PLACES] Autocomplete rechazado:", upstream.status);
-        return error("Google Maps no pudo completar la búsqueda.", upstream.status === 429 ? 503 : 502);
+        console.error("[LOCATION_PLACES] Photon respondió:", upstream.status);
+        return error("El buscador de lugares no está disponible temporalmente.", upstream.status === 429 ? 503 : 502);
       }
 
-      const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
-      const results = suggestions.flatMap((entry: any) => {
-        const prediction = entry?.placePrediction;
-        if (!prediction?.placeId) return [];
+      const payload = await upstream.json().catch(() => ({})) as Record<string, any>;
+      const features = Array.isArray(payload.features) ? payload.features : [];
+      const suggestions = features.flatMap((feature: any) => {
+        const properties = feature?.properties ?? {};
+        const osmType = String(properties.osm_type ?? "").toUpperCase();
+        const osmId = String(properties.osm_id ?? "");
+        if (!/^(N|W|R)$/.test(osmType) || !/^\\d+$/.test(osmId)) return [];
+
+        const street = [properties.housenumber, properties.street].filter(Boolean).join(" ");
+        const locality = properties.city ?? properties.district ?? properties.county ?? properties.state;
+        const parts = [
+          properties.name,
+          street,
+          locality,
+          properties.state && properties.state !== locality ? properties.state : null,
+          properties.country,
+        ].filter((part, index, all) => Boolean(part) && all.indexOf(part) === index);
+        const description = parts.join(", ") || String(properties.name ?? input);
+        const mainText = String(properties.name ?? street ?? description);
         return [{
-          placeId: String(prediction.placeId),
-          description: String(prediction.text?.text ?? ""),
-          mainText: String(prediction.structuredFormat?.mainText?.text ?? prediction.text?.text ?? ""),
-          secondaryText: String(prediction.structuredFormat?.secondaryText?.text ?? ""),
+          placeId: "osm:" + osmType + ":" + osmId + ":" + String(feature?.geometry?.coordinates?.[1] ?? "") + ":" + String(feature?.geometry?.coordinates?.[0] ?? ""),
+          description,
+          mainText,
+          secondaryText: parts.filter((part) => part !== mainText).join(", "),
         }];
       });
 
-      return json({ provider: "Google Maps", suggestions: results, attribution: "Google" });
+      return json({
+        provider: "OpenStreetMap (Photon)",
+        suggestions,
+        attribution: "© OpenStreetMap contributors",
+      });
     } catch (fetchError) {
-      console.error("[LOCATION_PLACES] Error de autocomplete:", fetchError instanceof Error ? fetchError.message : "desconocido");
-      return error("No se pudo buscar la dirección. Inténtalo de nuevo.", 502);
+      console.error("[LOCATION_PLACES] Photon falló:", fetchError instanceof Error ? fetchError.message : "desconocido");
+      return error("No se pudo buscar el lugar. Inténtalo de nuevo.", 502);
     }
   }
 
   if (path === "/location/places/details") {
     const placeId = String(body.placeId ?? "").trim();
-    const sessionToken = String(body.sessionToken ?? "").trim();
-    if (!/^[A-Za-z0-9_-]{4,200}$/.test(placeId)) {
-      return error("El identificador del lugar no es válido.", 400);
-    }
-    if (sessionToken.length < 16 || sessionToken.length > 180) {
-      return error("La sesión de búsqueda de direcciones no es válida.", 400);
-    }
+    const match = placeId.match(/^osm:(N|W|R):(\\d+):(-?\\d+(?:\\.\\d+)?):(-?\\d+(?:\\.\\d+)?)$/i);
+    if (!match) return error("El identificador del lugar no es válido.", 400);
 
-    const apiKey = Deno.env.get("GOOGLE_MAPS_API_KEY");
-    if (!apiKey) {
-      return error("Falta configurar GOOGLE_MAPS_API_KEY en los secretos de Supabase.", 503);
-    }
-
+    // Photon también resuelve detalles por coordenadas y evita depender de servicios con límites estrictos por IP.
     try {
-      const detailsUrl = new URL("https://places.googleapis.com/v1/places/" + encodeURIComponent(placeId));
-      detailsUrl.searchParams.set("sessionToken", sessionToken);
-      const upstream = await fetchWithTimeout(
-        detailsUrl,
-        {
-          method: "GET",
-          headers: {
-            "Accept": "application/json",
-            "X-Goog-Api-Key": apiKey,
-            "X-Goog-FieldMask": "id,displayName,formattedAddress,location,googleMapsUri",
-          },
+      const lookupUrl = new URL("https://photon.komoot.io/reverse");
+      lookupUrl.searchParams.set("lat", match[3]);
+      lookupUrl.searchParams.set("lon", match[4]);
+      lookupUrl.searchParams.set("lang", body.language === "en" ? "en" : "es");
+      const upstream = await fetchWithTimeout(lookupUrl, {
+        method: "GET",
+        headers: {
+          "Accept": "application/geo+json, application/json",
+          "User-Agent": "Numination/1.0 (https://www.numination.app)",
         },
-        10_000,
-      );
-      const payload = await upstream.json().catch(() => ({})) as Record<string, unknown>;
-      if (!upstream.ok) {
-        console.error("[LOCATION_PLACES] Details rechazado:", upstream.status);
-        return error("No se pudieron obtener los datos de esa dirección.", upstream.status === 429 ? 503 : 502);
+      }, 10_000);
+      const payload = await upstream.json().catch(() => ({})) as Record<string, any>;
+      const feature = Array.isArray(payload.features) ? payload.features[0] : null;
+      if (!upstream.ok || !feature) {
+        console.error("[LOCATION_PLACES] Photon reverse respondió:", upstream.status);
+        return error("No se pudieron obtener los datos de esa dirección.", upstream.status === 429 ? 503 : 404);
       }
-      return json({ provider: "Google Maps", place: payload, attribution: "Google" });
+
+      const properties = feature.properties ?? {};
+      const coordinates = feature.geometry?.coordinates ?? [];
+      const lat = Number(coordinates[1] ?? match[3]);
+      const lon = Number(coordinates[0] ?? match[4]);
+      const address = [
+        properties.name,
+        [properties.housenumber, properties.street].filter(Boolean).join(" "),
+        properties.city ?? properties.district ?? properties.county,
+        properties.state,
+        properties.country,
+      ].filter(Boolean).join(", ");
+      const osmKind = match[1].toUpperCase() === "N" ? "node" : match[1].toUpperCase() === "W" ? "way" : "relation";
+      const place = {
+        id: placeId,
+        displayName: { text: String(properties.name ?? address) },
+        formattedAddress: address || String(properties.name ?? ""),
+        location: {
+          latitude: Number.isFinite(lat) ? lat : null,
+          longitude: Number.isFinite(lon) ? lon : null,
+        },
+        googleMapsUri: "https://www.openstreetmap.org/" + osmKind + "/" + match[2],
+      };
+      return json({
+        provider: "OpenStreetMap (Photon)",
+        place,
+        attribution: "© OpenStreetMap contributors",
+      });
     } catch (fetchError) {
-      console.error("[LOCATION_PLACES] Error de detalles:", fetchError instanceof Error ? fetchError.message : "desconocido");
+      console.error("[LOCATION_PLACES] Photon reverse falló:", fetchError instanceof Error ? fetchError.message : "desconocido");
       return error("No se pudieron obtener los datos de esa dirección.", 502);
     }
   }
@@ -12530,9 +13378,10 @@ async function handler(
       const pollinationsImageKey =
         Deno.env.get("POLLINATIONS_IMAGE_API_KEY")?.trim() ??
         Deno.env.get("POLLINATIONS_API_KEY")?.trim();
-      const aiHordeKey = Deno.env.get("AI_HORDE_API_KEY")?.trim();
+      // AI Horde permanece como último respaldo del generador.
+      const aiHordeKey = Deno.env.get("AI_HORDE_API_KEY")?.trim() || "0000000000";
       if (!nvidiaImageKey && !pollinationsImageKey && !aiHordeKey) {
-        return error("La generación de imágenes requiere NVIDIA_API_KEY_1 o un proveedor de respaldo configurado en los secretos de Supabase Edge Functions.", 503);
+        return error("La generación de imágenes requiere NVIDIA_API_KEY_1 o un proveedor de respaldo configurado.", 503);
       }
 
       const body = await readJson(req);
@@ -12636,8 +13485,7 @@ async function handler(
 
         if (isOfficialNuminationLogoRequest) {
           // Recurso oficial incluido en la función: no depende de GitHub ni de otro proveedor.
-          const officialLogoBase64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBgcICAcKCwoLCg8ODAwODxYQERAREBYiFRkVFRkVIh4kHhweJB42KiYmKjY+NDI0PkxERExfWl98fKcBBgYGBgcGBwgIBwoLCgsKDw4MDA4PFhAREBEQFiIVGRUVGRUiHiQeHB4kHjYqJiYqNj40MjQ+TERETF9aX3x8p//CABEIBOYE5gMBIgACEQEDEQH/xAAyAAEBAQEBAQEBAAAAAAAAAAAAAQYFBAIDBwEBAQEBAQEAAAAAAAAAAAAAAAECAwQF/9oADAMBAAIQAxAAAALTCUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARK43KrXfOE/LU/oP1/Pf1N4x/Wze0+fqUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcpP1y/n+eubCgBBYj0ajH2P6E4Hf56BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPFjPb4OmA0AAiwACGizo/obPaHloFAAAAAAAAAAAAEL4OZ4Pbn3eb8nqn3+3lL3OnkPvzXXvL6vFQgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABzujmrOEOuQAAAIsgBLBo85Y/okz2h56BQAAAAAAAAAAGd6ma9uKj25qGrIlQzf21eO6fnaIeCgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMdscRrPkHSAAAEpFgEJYANFnUf0WZ7Q89AoAAAAAAAAAGc5vp8v1uP0+W31JGvqRNWSZtvyy2/15fV8wEoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFw+3w+8+UbgAAACWQABAATSZxH9Fme0PPQKAAAAAAAAsGP8/t8H1eP0+Wn0+S/Ukmq+WbUkuw9v4/t82hAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADD7jD6z5R0gAAEEAAJYAACDSZux/RZntDz0CgAAAAAAAcjN7rF+zn+D5enP1IlqSX6kkv17+dsON6A8egAAAAAAAAQFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYfcYfWfKOkAILACAEsAAAAIBpM2j+is7ouegUAAAAAAB5fUTDfhu837MchfnrLIlr2aPnfN2zyaCUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABh9xh9Z8g3AAAAEsAAAABABLC6TNI/ozPaLnqBQAAAAAAAPnxe9ZzfV6BYSgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMPuMPrPkG4AAQVAAAAABAAAQRdLmR/Rmf0HPQKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw+4w2s+Um5UoIAAAAAAEAAAEEANLmh/Rmf0HPQKAAAAAAAAAAAA5n14e8744UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABhtzh9Z8ks3AAAAAAEAAAAAIgAEsGnzA/o7P6DnoFAAAAAAAAAAfP1xNzm+7ldb3u8Pm0AAAAAAAEBQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGG3OG1nyw3AAAAAEAAAABLAICghLABqMuP6O4Hf56BQAAAAAAAAPwyfs8X0ZOvyetp3h8ygAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMNucNrPkG4AAAgAAACFgLEAAAIAAADU5Yv8ASJwO/wA6CgAAAAAAOV7ct6J+dPoR1uT1uV7w+ZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGG3OG1nyE3KgFCAAAAIQAAAAEAAAAQAarK2X+juD3sUFAAAAAS57pPL5j6UF1XV5XW5O6PmUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABhd1htTxjeQAAAAAhAAAAAQAAABAABAarKpf6S4HfxQUAAAcjU+eHX0oG1FOtyeryveHzKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwu6wup5BvIAAABAAEAAAIAAAAgAABAATU5ay/0qcDv4oKAfjn+k9nEPoRZdgpZR1uT1uV7o+ZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGF3WF1PIN5AAILACABak/QfC/NCFAALUWnw+x8Pun5v0H5z9afi/ZX4z0U870/R5NRw/pd5Mp5zVcri3u+/g7rZaWWgKC9XldXle6PmUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABhd1hNTyDeQAAgBf30q5rsaW4vFy/8AQuZuYj6+vjtkWwBSlKUKW0WllqilCltWWllpVAq2WhbVlFlpZRZR1eV1eTuj5mgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGE3eE1PIN5CABSdn3d/N/P8AQzoADnYr+jczpnFPv474WUUpZaUpS2loUWWhaWW1VBaFpZaWUotoKKUFB1eV1eTuj5mgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGE3eE1PIjWagoGs+e5mhnQAAAHNxn9F5vTOKv18+jAtC0stLKKWqUoUtC0stqlLKUVbLSyiy2igoFOryurxd0fM0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwe8wep5BrIDR+LY5oZ0AAAAABzsb/AEPm9c4x9T0YCqKtloWllFLVKoqlBbRaWUUpSqClAtUHV5XV5O4Pl6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYPeYTU8Y1l6/NuJfT+hjQAAAAAAAHOx/9C5nXONtnqwpSgpVLSy0sqrLSlKFLaLSygtLBbKLLQK6nL6vJ3B8vQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADB7zB6z5Do6nW0EvPQKAAAAAAAABzsj/QOb2zjn1PVhZaWWlCiqW0WllFlpQotopQUpQoLKV1OX1OTuD5egAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGE3eE1ny7zkaCUJQAAAAAAAAAAObkt/zu2cg+vn14paWWllpQotpQKpaFBaBaWhQUAdTmdTle2Pl6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZDX/gn7UUAAAAAAAAAAAADm5Te87vnI2z14UqloWhRZaWVVKUqgUFKoVZQC9Tl9Tle2Pl6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA52U3nN74yls9uaBSqKUKWllVZaFAqgpQFUHU5fU5Xtj5egAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADn5+zW/jhpqb79f53643LidrNoUAAAAAAADnZbdc70Yyr6+fbmlFlpZRSlKoVShQUWUFtCHU5nU5XtD5egAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALwPTkt5I3BISwnW5SP6JcrquegUAAAAAAADm5nc830Yy6z3ZUKWgLZaWUCqFUKBShVdTl9Pi7Y+XsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeJMl5jtkQEhLBCLvMFpJdGMaAAAAAAAAA52Z2/N9OMzbPdlZRSqCiihZRRVlApRXU5nU4uyPl7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcXtcazKE65qIQCIQHa4nal2EMaAAAAAAAAAA52Z2/N9OM1a92AqhaWhQCiqBRQL1eV3PPeiPm7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeP2E/nT1+TrlELCEBELp8x/QM30jOgAAAAAAAAAFg52b2vN9WM4+p7sC0KqyhVLKAUKssXS8DTeLQePQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHOxX9G4es5RZqQgATuy/rqDFBQAAAAAAAAAAFg52c2nN9WM7a9+JQpQLaBQBVnsy6fvPk7DNAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8uc1qz+d/l/SZZ/OultEvK6pAKAAAAAAAAAAAAABzs9svD6sZu/p+fvwsFLSygKs9WXzo5+nzdhx0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB+XG7zpMhNZ4fXjhOp8dZz50f2OT+vb9vHXM6deTQYoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//xAAC/9oADAMBAAIAAwAAACHzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz3pkm7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzuUjAS8/fzzzzzzzzzzzzzzzzjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzxfzyDTzrXfzzzzzzzzzzzzzgwO/dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy7zzAADbte9vzzzzzzzzzzzxxeBnuHTzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzyvwhAAjS5bpdPzzzzzzzzzyxY9Rh6d3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzw3wAAABboP8AJjX888888888oe/pEvwW8888888888888888888888888888888888888888888888888v4AAA++iX/JF7f88888888sHhR3FH88888888898888888888888888888888888888888888888888/AAMc6CX/wDQQeV9/PPPPPPPL8dXmb/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPK/8A7qIJb/30EXlV3Pzzzzzzzzz39zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzyvKIM477OEEH3EH83/zzzzzzzzzzzzzzjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy8csb7+4sEE3mEH/vHfzzzzzzzzzzzzh/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztf/8A7x9hd95BBD/jXt388888888888pQ88888888988888888888888888888888888888888888888/f5xBBBd5xBBV/hDXrl3888888888oc088888888888888888888888888888888888888888888888r5BBBd9xBFdv8Aww3/AOMMB/zzzzzzzzOUjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzykU3k3EEEN/8A7jDf/wDwx+at/PPPPPIS+EPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPOPffbQQQ3/www3/APsMf3F27/zzzyeFcGTzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzj3332E33vMMN//ALDH99B95sf883hD9pK88888888888888888888888888888888888888888888888ohBBNd7z9aM2y+II2qGb9RBmD5UAp3XS88888888888888888888888888888888888888888888888s9993zgapu5Hll3a6sF3SooyXJYooqrP888888888888888888888888888888888888888888888884xzzzP8APPDDa4759EGi+bMkmib1FlJov/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPKDzx9fPPPPKj+WSb5pNm26JLlSayOmlP/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP/8Avzzzzzzwhp5UnkubR1tri6aVVsSAnzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzgNLzzzzzzzzzKyybdkmq7WdJgpg+unznzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0V/zzzzzzzzywToyjd9hgqmcYSaTQdJ3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy27zzzzzzzzzzzxpZog2dRJxltl5jht/Dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztzzzzzzzzzzzzzyi6ZplumqbUePUa78Dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzx+wbYXdkqjp1dtaI7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzjoFffzzzzzzzzw1RKiueVaThuvh7DzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzwUyZGNPzzzzzzzzycCZh6mtVbZ6Hi3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztiSbVtDzzzzzzzzzw2CqRYXMuap2AHzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzynQrmts5zzzzzzzzzzxvv1ZBJdUWH0PzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzulVNt2/zzzzzzzzzzyylXnCrSl0Ct7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzkP/AJK3888888888888s1pnTUEhM99888888888888888888888888888888888888888888888888888IhOf8APPPPPPPPPPPPPPOZb2SRC5/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPLn20xnPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPfPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPHPPPPPPPPPPPPPPPPPPPPPPPPfPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP/xAAC/9oADAMBAAIAAwAAABAAAQgAATCAAAABwAAAAQCADDzjAzwgCAACBCAAxAAAAACAARwAAABzzzAADjwAQAAwwggAAAAAAAQgAAAAAAABwAAxygxRywwzgwzzzzzjTzziAAhSyxwzwwAQwzTzywwgTzjSRzjCCxzxyBTiywwgQAAAAAQzAAAAgACAxTDTzTzzQwyQzzzhCBDSwAQwzjTTTwJyxzyACRjyzyxzgAATzzyBzzwiAQDBzhABAAxCRDDAAACwDAAhgAACBTyQzjzzTiDgAgjSwgSyABQAjLLTzyywjxDzzywAQwxzxDDzzzzAQADzzyAxyQAARjAAARCBBAAAIBChDDDTywAgQgAAAAAzAACBCBDyzzzzzzjCQzDTwxAQDxjwgDzzADBCAxzziA5ygCABDAAAAAIAoJCIQgKAIABTzzzyAADAAAAAAAQACABDDDCBDzjDTzzzywTTwByDDDAAABCRSjDCBDAQAABTCAAAyQAAAAAAgBAACABAzzSAgAwxzgAAAAAQAAJBQwBKBAzCABCDCByAyiACADQgAAAQAAgISwAAAAAAAAAAQBAxwDDCAAAADABAQwxADAJSAAwAACSwADACAhAIAAgABQCADxyBCBSwAQIAAAAAAAAxgAgAQAAAgAgAADzwCCDBgBzQwwAATCAAggAIICBQwBADzAQwAAAABADAIQABTTAAABAAAIAAAQgADTRAAAAAAwAAAABAADywAAAIoAAAAAAAAAAAAAABAAAAAADQgAygAAAAAIIAQSAABDBCAgAAAAIBwAAAgwASAAAAwABAIRjCAABAAAAAAAAAAAAAAADAAQgIBCAAAABBAAAAAACAAIIAgACAAAAACDDCAgDABAAABBBCADTxQhBCQYwwgYAwBSwgCgACQhAAAAABQwDByAgAAAggAAAAADAAAABCQgAAAAAAAAACARjAAAADACAADzwwCADAAyACAABAxiAAAAAAAAAAAAAgAAABDAABAAgAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAgAAQQBAwTAAADDAQAAAAAAAAAAIAAAAAAAAAAAAAABDQgACAAAAAAAAAAAAAAAAACAQgAAAAAAAAQAAAAATAAAAAAAAACBAAIQwIAAAAAQAAAACBAAAAAQAwAAAAAAAAAQAAAAAAAAAAgADARwCABCQgBAABAAQCBCABwyBzwADCAQhChiAQAQABgAAwiAAAAAgAAAABAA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
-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AAAAAAQCAAAADAACAAAABABSwAAAAAAAAQwAQDCwgBAwADzzTzyAAAIBDCAAwBDAAAIAAAAAAQwAAAAgAAgAAQAAAADzgAhCAAACRABgAgAAAQgBDATgwDAAQDATzxzjTwQ4ATAAAAAJAAAAQAQAAAAABTCBQgAAAAjjACwgBAAAACAAAAAgATgAgAQABwgQDDAAAAAIATDTjDCQAQgAAAQAAAAAAAgggAAAAQAAADAICAAgAAAAAAAAAAAAAAAAAABCwzwxwAACAAAAARzzyDAwAAABAAAAAAAJIAAAAAAAATSAAAAQABAAgRjACAAgAAAAgACAAAAAAAAgABBw7CwiAAAAAAAABzgAICRgACADgAAAAAAAAAAAAAAAwCAAAAAAAAAAAAAAAggAAAAAAAIAAAAAAQAAAQAwDDAwwwAAAAzDQwAQjThAIoIAwAACAQgACADAAACAAAwAAAgAAAgwAAAAAAAAAAAAAAAAAAAAABCBCAAAAACAKAAAwJRDCAYIAAAAwjDAggAAAAAAQwAAAAAAAAjDgwDDDAALAAABDAAIAAAAAIIACAAAAQAIAAAxABQhAAAALAACIAAAACBDAQCRygggQAQAABAAQBABDzSwABQiAAAQAAAAAAAAAAAQCACAAQAAAAAKAAAgIIAAgABQwDjAABDzgQhBAAwzgACBTzygAAAAAQAABzgAAAAAACAgAAAABDAAAAAAAAAAAAAAAAAwAAgBACABDwTzgAAIBzzCgAwBDzywAAAQwAAAAAAAAQADAAAAAAAIwQAAAAAAALAAABSgAAAAAAAADARwAAAAAQwADjAAQAATjTgIAgATzwgAgAxzgAAAAAAQwiIIAwAABAAQAAAAABAAAIIqggAAQAIAiAAQAQwAAAAAQAAAAAABDTDzwAACQgjDyAAATywIAABCAAAwAAAQIIIIAxSwgASAAABwQiBDAATyABAwAAAAAAAAQhAAQwABwABCADSAAAAAAAAAQQwiQgAAzzzyBBQAAAQwxgBAxDDAQIAABADDSwwAADSxzBQAAAgAgwABAyggAABiAAwwgADRAAQwwwARzwwAQAAzzzyhTwwAABzyBxgAQBQwwAgAAAhzTChgDzzCAShAAAAAAAAADQjzwzTgAzzTABzzxywAjDDzzyjACABTywwgAAAAhAyiTAwxyxgBwwAADBLBzzzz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";
+          const officialLogoBase64 = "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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//xAAC/9oADAMBAAIAAwAAACHzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz3pkm7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzuUjAS8/fzzzzzzzzzzzzzzzzjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzxfzyDTzrXfzzzzzzzzzzzzzgwO/dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy7zzAADbte9vzzzzzzzzzzzxxeBnuHTzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzyvwhAAjS5bpdPzzzzzzzzzyxY9Rh6d3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzw3wAAABboP8AJjX888888888oe/pEvwW8888888888888888888888888888888888888888888888888v4AAA++iX/JF7f88888888sHhR3FH88888888898888888888888888888888888888888888888888/AAMc6CX/wDQQeV9/PPPPPPPL8dXmb/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPK/8A7qIJb/30EXlV3Pzzzzzzzzz39zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzyvKIM477OEEH3EH83/zzzzzzzzzzzzzzjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy8csb7+4sEE3mEH/vHfzzzzzzzzzzzzh/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztf/8A7x9hd95BBD/jXt388888888888pQ88888888988888888888888888888888888888888888888/f5xBBBd5xBBV/hDXrl3888888888oc088888888888888888888888888888888888888888888888r5BBBd9xBFdv8Aww3/AOMMB/zzzzzzzzOUjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzykU3k3EEEN/8A7jDf/wDwx+at/PPPPPIS+EPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPOPffbQQQ3/www3/APsMf3F27/zzzyeFcGTzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzj3332E33vMMN//ALDH99B95sf883hD9pK88888888888888888888888888888888888888888888888ohBBNd7z9aM2y+II2qGb9RBmD5UAp3XS88888888888888888888888888888888888888888888888s9993zgapu5Hll3a6sF3SooyXJYooqrP888888888888888888888888888888888888888888888884xzzzP8APPDDa4759EGi+bMkmib1FlJov/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPKDzx9fPPPPKj+WSb5pNm26JLlSayOmlP/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP/8Avzzzzzzwhp5UnkubR1tri6aVVsSAnzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzgNLzzzzzzzzzKyybdkmq7WdJgpg+unznzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz0V/zzzzzzzzywToyjd9hgqmcYSaTQdJ3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy27zzzzzzzzzzzxpZog2dRJxltl5jht/Dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztzzzzzzzzzzzzzyi6ZplumqbUePUa78Dzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzx+wbYXdkqjp1dtaI7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzjoFffzzzzzzzzw1RKiueVaThuvh7DzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzwUyZGNPzzzzzzzzycCZh6mtVbZ6Hi3zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztiSbVtDzzzzzzzzzw2CqRYXMuap2AHzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzynQrmts5zzzzzzzzzzxvv1ZBJdUWH0PzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzulVNt2/zzzzzzzzzzyylXnCrSl0Ct7zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzkP/AJK3888888888888s1pnTUEhM99888888888888888888888888888888888888888888888888888IhOf8APPPPPPPPPPPPPPOZb2SRC5/PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPLn20xnPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPfPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPHPPPPPPPPPPPPPPPPPPPPPPPPfPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP/xAAC/9oADAMBAAIAAwAAABAAAQgAATCAAAABwAAAAQCADDzjAzwgCAACBCAAxAAAAACAARwAAABzzzAADjwAQAAwwggAAAAAAAQgAAAAAAABwAAxygxRywwzgwzzzzzjTzziAAhSyxwzwwAQwzTzywwgTzjSRzjCCxzxyBTiywwgQAAAAAQzAAAAgACAxTDTzTzzQwyQzzzhCBDSwAQwzjTTTwJyxzyACRjyzyxzgAATzzyBzzwiAQDBzhABAAxCRDDAAACwDAAhgAACBTyQzjzzTiDgAgjSwgSyABQAjLLTzyywjxDzzywAQwxzxDDzzzzAQADzzyAxyQAARjAAARCBBAAAIBChDDDTywAgQgAAAAAzAACBCBDyzzzzzzjCQzDTwxAQDxjwgDzzADBCAxzziA5ygCABDAAAAAIAoJCIQgKAIABTzzzyAADAAAAAAAQACABDDDCBDzjDTzzzywTTwByDDDAAABCRSjDCBDAQAABTCAAAyQAAAAAAgBAACABAzzSAgAwxzgAAAAAQAAJBQwBKBAzCABCDCByAyiACADQgAAAQAAgISwAAAAAAAAAAQBAxwDDCAAAADABAQwxADAJSAAwAACSwADACAhAIAAgABQCADxyBCBSwAQIAAAAAAAAxgAgAQAAAgAgAADzwCCDBgBzQwwAATCAAggAIICBQwBADzAQwAAAABADAIQABTTAAABAAAIAAAQgADTRAAAAAAwAAAABAADywAAAIoAAAAAAAAAAAAAABAAAAAADQgAygAAAAAIIAQSAABDBCAgAAAAIBwAAAgwASAAAAwABAIRjCAABAAAAAAAAAAAAAAADAAQgIBCAAAABBAAAAAACAAIIAgACAAAAACDDCAgDABAAABBBCADTxQhBCQYwwgYAwBSwgCgACQhAAAAABQwDByAgAAAggAAAAADAAAABCQgAAAAAAAAACARjAAAADACAADzwwCADAAyACAABAxiAAAAAAAAAAAAAgAAABDAABAAgAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAgAAQQBAwTAAADDAQAAAAAAAAAAIAAAAAAAAAAAAAABDQgACAAAAAAAAAAAAAAAAACAQgAAAAAAAAQAAAAATAAAAAAAAACBAAIQwIAAAAAQAAAACBAAAAAQAwAAAAAAAAAQAAAAAAAAAAgADARwCABCQgBAABAAQCBCABwyBzwADCAQhChiAQAQABgAAwiAAAAAgAAAABAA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AAADyAAARzjDAAAACxwwxAIIAAAAAQwgAAAgAAQAAQwgAAAQADzz8BKVy1O4JMT3M6dCAAAiBAAAADAAACgABAACATAAAAADzAAAAAAAAAAKQTzwABAAAAj7Y/WACAAAADziPTo+5D0KBvB5ifKwAAAAAAAAAAAABSAQgAADgAAAQwDAAxgCAAQwAAxyzySgAAAADRuvaHaAADCABTzyNTZHcIosC+fVQfhAATDAQwgAAABDBABQAAQxzwAQwAAyywJjzzzwgBBDCCgAADAFmVlH9GAAACBABDCQ3wYAFjQeI+TTEADDDxzRKAAAABSABTzwBjzzwJTgIABwADTTwgAyAiAhAAAAADK0f4/1gAAARgACTDzxftdpuk4X1BVeBBCShwAAAADAQgAABTzwTzzwTDAAAAxyAzRCAxDiACAAAwAAAHoprAVogABAQABCDDywFNlp5EzVQoMwgBzwwAAAgwAAAAARzxzzzzxAhgAgAATCBQjBQAAAAAAAgAAAxOqSXS0AAAAATywAAAAB+nksxGRCoJQwwQgCQAABBCDCjSzzzzjTzwBiTggBAIRTzyBCAAAADAAAACAABH2Y0BCAQABDDCAIAADCcm6WnjcMAAjDDAAAwAABABzyhDDzyAxzwwzzxQACAQhCgABCAABAAAAAAACAAAQDAAAAAAAwAAAAAACSLi98pMAjQggRggQQAAAAAQgATDBDQjzDDzJAAQAAAAAAAAAAAAAgAAAAAAAQAAAAAAIAAAAAAABDAAAAADyAAAAwhAAAgAACAAAAAgADDDgAAADjwxywwAAABCAIIADyxygAwAACAAAAAQAAIAAAgCByAAAAAAAAAAAAAAAACDBjTAAASAAABCAADAARzxBShAwTwAABADzyxzziDjzwwgQADDADwgAAAAAADAAACAwgAAAAAAAABDxAADzwAgIQABwgAAAAAzCTAQADDzywwgAJTyxzzx7yhbiAAARhDQrCAAAAAAAAQQAAAAAAAAAAQgABCAADzCAAAAgABzywAACAAAAyAJCzzzCBwgDDBTjzzzwgCADADDCBzwgAAABgAAAAAAAAAAAAAAAAAAAAAAABIIIAAAIAAAAAAgAAAQwATzgxwzBCAABzz6xCQAhSgAAAAAABCAAAAAAAgxSgABAAAAAAAQCAAAADAACAAAABABSwAAAAAAAAQwAQDCwgBAwADzzTzyAAAIBDCAAwBDAAAIAAAAAAQwAAAAgAAgAAQAAAADzgAhCAAACRABgAgAAAQgBDATgwDAAQDATzxzjTwQ4ATAAAAAJAAAAQAQAAAAABTCBQgAAAAjjACwgBAAAACAAAAAgATgAgAQABwgQDDAAAAAIATDTjDCQAQgAAAQAAAAAAAgggAAAAQAAADAICAAgAAAAAAAAAAAAAAAAAABCwzwxwAACAAAAARzzyDAwAAABAAAAAAAJIAAAAAAAATSAAAAQABAAgRjACAAgAAAAgACAAAAAAAAgABBw7CwiAAAAAAAABzgAICRgACADgAAAAAAAAAAAAAAAwCAAAAAAAAAAAAAAAggAAAAAAAIAAAAAAQAAAQAwDDAwwwAAAAzDQwAQjThAIoIAwAACAQgACADAAACAAAwAAAgAAAgwAAAAAAAAAAAAAAAAAAAAABCBCAAAAACAKAAAwJRDCAYIAAAAwjDAggAAAAAAQwAAAAAAAAjDgwDDDAALAAABDAAIAAAAAIIACAAAAQAIAAAxABQhAAAALAACIAAAACBDAQCRygggQAQAABAAQBABDzSwABQiAAAQAAAAAAAAAAAQCACAAQAAAAAKAAAgIIAAgABQwDjAABDzgQhBAAwzgACBTzygAAAAAQAABzgAAAAAACAgAAAABDAAAAAAAAAAAAAAAAAwAAgBACABDwTzgAAIBzzCgAwBDzywAAAQwAAAAAAAAQADAAAAAAAIwQAAAAAAALAAABSgAAAAAAAADARwAAAAAQwADjAAQAATjTgIAgATzwgAgAxzgAAAAAAQwiIIAwAABAAQAAAAABAAAIIqggAAQAIAiAAQAQwAAAAAQAAAAAABDTDzwAACQgjDyAAATywIAABCAAAwAAAQIIIIAxSwgASAAABwQiBDAATyABAwAAAAAAAAQhAAQwABwABCADSAAAAAAAAAQQwiQgAAzzzyBBQAAAQwxgBAxDDAQIAABADDSwwAADSxzBQAAAgAgwABAyggAABiAAwwgADRAAQwwwARzwwAQAAzzzyhTwwAABzyBxgAQBQwwAgAAAhzTChgDzzCAShAAAAAAAAADQjzwzTgAzzTABzzxywAjDDzzyjACABTywwgAAAAhAyiTAwxyxgBwwAADBLBzzzzzgQAwxAACAAAQwgAAwjDDBCDzxz3jALz7zzDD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";
           const logoBinary = atob(officialLogoBase64);
           bytes = new Uint8Array(logoBinary.length);
           for (let index = 0; index < logoBinary.length; index++) {
@@ -12652,10 +13500,8 @@ BABAjAADyrp1nDw/6yxzeNjlYIgAAIAAAAAAAAAADyAAARzjDAAAACxwwxAIIAAAAAQwgAAAgAAQAAQw
           console.info("[IMAGE_GENERATION] source=official_numination_logo bytes=" + bytes.byteLength);
         }
 
-        // NVIDIA FLUX.2 Klein 4B es el generador principal de imágenes.
-        // Usa NVIDIA_API_KEY_1; la misma clave queda reservada para Chat.
-        // Pollinations y AI Horde permanecen como respaldo para fallos técnicos,
-        // pero nunca se usan para eludir un bloqueo del filtro de contenido.
+        // NVIDIA FLUX.2 Klein 4B usa NVIDIA_API_KEY_1, la misma clave reservada a Chat.
+        // Un filtro de contenido no puede eludirse probando otro proveedor.
         if (!bytes && nvidiaImageKey) {
           try {
             const generated = await generateNvidiaImage(imagePrompt, req.signal);
@@ -12754,22 +13600,31 @@ BABAjAADyrp1nDw/6yxzeNjlYIgAAIAAAAAAAAAADyAAARzjDAAAACxwwxAIIAAAAAQwgAAAgAAQAAQw
 
         // Respaldo existente, solo se activa si Pollinations no devuelve una imagen.
         if (!bytes && aiHordeKey) {
-          const hordeHeaders = {
+          let hordeHeaders = {
             "Content-Type": "application/json",
             "apikey": aiHordeKey,
             "Client-Agent": "Numination:1.0.0",
           };
           const hordeBaseUrl = "https://aihorde.net/api/v2";
           model = Deno.env.get("AI_HORDE_MODEL") ?? "AI Horde (worker-selected)";
-          const submitResponse = await fetchWithTimeout(hordeBaseUrl + "/generate/async", {
-            method: "POST", headers: hordeHeaders,
-            body: JSON.stringify({
-              prompt: imagePrompt,
-              params: { width: 768, height: 768, steps: 25, cfg_scale: 7, n: 1, karras: true, sampler_name: "k_euler" },
-              nsfw: false, censor_nsfw: true, trusted_workers: true, replacement_filter: true, r2: true,
-              ...(Deno.env.get("AI_HORDE_MODEL") ? { models: [Deno.env.get("AI_HORDE_MODEL")] } : {}),
-            }),
+          const submitBody = JSON.stringify({
+            prompt: imagePrompt,
+            params: { width: 768, height: 768, steps: 25, cfg_scale: 7, n: 1, karras: true, sampler_name: "k_euler" },
+            nsfw: false, censor_nsfw: true, trusted_workers: true, replacement_filter: true, r2: true,
+            ...(Deno.env.get("AI_HORDE_MODEL") ? { models: [Deno.env.get("AI_HORDE_MODEL")] } : {}),
+          });
+          let submitResponse = await fetchWithTimeout(hordeBaseUrl + "/generate/async", {
+            method: "POST", headers: hordeHeaders, body: submitBody,
           }, 10_000, req.signal);
+          // If a stored key was revoked/invalid, retry once using AI Horde's documented public anonymous key.
+          if ((submitResponse.status === 401 || submitResponse.status === 403) && aiHordeKey !== "0000000000") {
+            try { await submitResponse.body?.cancel(); } catch { /* Ignore cancellation errors. */ }
+            hordeHeaders = { ...hordeHeaders, apikey: "0000000000" };
+            console.warn("[IMAGE_GENERATION] AI Horde key rejected; retrying with public anonymous access.");
+            submitResponse = await fetchWithTimeout(hordeBaseUrl + "/generate/async", {
+              method: "POST", headers: hordeHeaders, body: submitBody,
+            }, 10_000, req.signal);
+          }
           if (!submitResponse.ok) {
             const upstreamStatus = submitResponse.status;
             try { await submitResponse.body?.cancel(); } catch { /* Ignore cancellation errors. */ }
@@ -12845,7 +13700,7 @@ BABAjAADyrp1nDw/6yxzeNjlYIgAAIAAAAAAAAAADyAAARzjDAAAACxwwxAIIAAAAAQwgAAAgAAQAAQw
             bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
           }
-
+  
         }
 
         if (!bytes) {
