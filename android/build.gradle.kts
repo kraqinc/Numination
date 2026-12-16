@@ -23,6 +23,21 @@ subprojects {
     )
 }
 
+// Keep Android library plugins aligned with the app SDK. Some Flutter
+// plugins still declare an older compileSdk, which breaks AAR metadata checks.
+subprojects {
+    plugins.withId("com.android.library") {
+        extensions.configure<com.android.build.api.dsl.LibraryExtension> {
+            compileSdk = 36
+        }
+    }
+    plugins.withId("com.android.application") {
+        extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
+            compileSdk = 36
+        }
+    }
+}
+
 subprojects {
     project.evaluationDependsOn(":app")
 }
