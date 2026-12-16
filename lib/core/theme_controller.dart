@@ -9,7 +9,7 @@ class ThemeController extends Notifier<AppThemeMode> {
   @override
   AppThemeMode build() {
     _loadSaved();
-    return AppThemeMode.gray;
+    return AppThemeMode.light;
   }
 
   Future<void> _loadSaved() async {
@@ -21,9 +21,12 @@ class ThemeController extends Notifier<AppThemeMode> {
   }
 
   Future<void> setMode(AppThemeMode mode) async {
-    state = mode;
+    final normalized = mode == AppThemeMode.light
+        ? AppThemeMode.light
+        : AppThemeMode.dark;
+    state = normalized;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, mode.storageKey);
+    await prefs.setString(_prefsKey, normalized.storageKey);
   }
 }
 

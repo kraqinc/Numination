@@ -47,13 +47,14 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
     _scrollToBottom();
 
     try {
-      // Nunca mandamos chatId: el backend no persiste nada en Chat/Message.
+      // El chat privado no persiste mensajes en Chat/Message.
       final response = await ApiClient.postQueued('/ai/chat/queue', {
         'prompt': text,
         'mode': 'chat',
       });
       final data = ApiClient.decode(response) as Map<String, dynamic>;
       final chatResponse = ChatResponse.fromJson(data);
+      if (!mounted) return;
       setState(() {
         _messages.add(
           _GhostMessage(text: chatResponse.response, fromUser: false),
@@ -99,54 +100,31 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
     return Scaffold(
       backgroundColor: palette.background,
       appBar: AppBar(
-        backgroundColor: palette.background,
-        elevation: 0,
-        iconTheme: IconThemeData(color: palette.textPrimary),
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              NumiIcons.visibility_off_outlined,
-              color: palette.textPrimary,
-              size: 18,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              AppLocale.t('incognito_chat'),
-              style: TextStyle(color: palette.textPrimary, fontSize: 16),
-            ),
-          ],
-        ),
+        title: Text(AppLocale.t('incognito_chat')),
       ),
       body: SafeArea(
         child: Column(
           children: [
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: palette.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: palette.border),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    NumiIcons.info_outline,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.surfaceAlt,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Text(
+                  AppLocale.t('incognito_notice'),
+                  style: TextStyle(
                     color: palette.textSecondary,
-                    size: 16,
+                    fontSize: 12.5,
+                    height: 1.4,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      AppLocale.t('incognito_notice'),
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
             Expanded(
@@ -163,8 +141,8 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
                   : ListView.builder(
                       controller: _scrollController,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
+                        horizontal: 18,
+                        vertical: 14,
                       ),
                       itemCount: _messages.length,
                       itemBuilder: (context, index) {
@@ -180,22 +158,22 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
                               vertical: 12,
                             ),
                             constraints: BoxConstraints(
-                              maxWidth:
-                                  MediaQuery.of(context).size.width * 0.78,
+                              maxWidth: MediaQuery.of(context).size.width * 0.78,
                             ),
                             decoration: BoxDecoration(
                               color: msg.fromUser
-                                  ? palette.accent.withValues(alpha: 0.18)
-                                  : palette.surface,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: palette.border),
+                                  ? palette.accent
+                                  : palette.surfaceAlt,
+                              borderRadius: BorderRadius.circular(19),
                             ),
                             child: Text(
                               msg.text,
                               style: TextStyle(
-                                color: palette.textPrimary,
+                                color: msg.fromUser
+                                    ? Colors.white
+                                    : palette.textPrimary,
                                 fontSize: 15,
-                                height: 1.35,
+                                height: 1.42,
                               ),
                             ),
                           ),
@@ -204,15 +182,12 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
                     ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
+                padding: const EdgeInsets.fromLTRB(14, 6, 7, 6),
                 decoration: BoxDecoration(
                   color: palette.surface,
-                  borderRadius: BorderRadius.circular(28),
+                  borderRadius: BorderRadius.circular(22),
                   border: Border.all(color: palette.border),
                 ),
                 child: Row(
@@ -231,6 +206,7 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
                           hintText: AppLocale.t('ask_something'),
                           hintStyle: TextStyle(color: palette.textSecondary),
                           border: InputBorder.none,
+                          filled: false,
                           isCollapsed: true,
                           contentPadding: const EdgeInsets.symmetric(
                             vertical: 14,
@@ -239,20 +215,26 @@ class _GhostChatScreenState extends ConsumerState<GhostChatScreen> {
                       ),
                     ),
                     _isSending
-                        ? SizedBox(
+                        ? const SizedBox(
                             width: 40,
                             height: 40,
                             child: Padding(
-                              padding: const EdgeInsets.all(10),
+                              padding: EdgeInsets.all(10),
                               child: NumiLoadingAnimation(),
                             ),
                           )
-                        : IconButton(
+                        : IconButton.filled(
+                            tooltip: AppErrorMessages.isEnglish
+                                ? 'Send message'
+                                : 'Enviar mensaje',
                             onPressed: _sendMessage,
-                            icon: Icon(
-                              NumiIcons.send_rounded,
-                              color: palette.accent,
+                            style: IconButton.styleFrom(
+                              fixedSize: const Size.square(40),
+                              backgroundColor: palette.accent,
+                              foregroundColor: Colors.white,
+                              shape: const CircleBorder(),
                             ),
+                            icon: const Icon(NumiIcons.send_rounded, size: 18),
                           ),
                   ],
                 ),

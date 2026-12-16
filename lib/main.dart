@@ -98,7 +98,7 @@ class _MissingEnvApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      theme: buildTheme(AppPalette.of(AppThemeMode.gray)),
+      theme: buildTheme(AppPalette.of(AppThemeMode.light)),
       home: const Scaffold(
         body: Center(
           child: Padding(
