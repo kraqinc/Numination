@@ -6,10 +6,9 @@ type ProviderConfig = { url: string; headers: Record<string, string>; body: unkn
 
 function providerConfig(provider: StreamProvider, request: AiRequest): ProviderConfig {
   const messages = request.messages.map((message) => ({ role: message.role, content: message.content }));
-  if (provider === "nvidia-1" || provider === "nvidia-2") {
-    const keyName = provider === "nvidia-1" ? "NVIDIA_API_KEY_1" : "NVIDIA_API_KEY_2";
-    const key = Deno.env.get(keyName);
-    if (!key) throw new AiProviderError(keyName + " no configurado", provider, "config", 500, false);
+  if (provider === "nvidia-1") {
+    const key = Deno.env.get("NVIDIA_API_KEY_1")?.trim();
+    if (!key) throw new AiProviderError("NVIDIA_API_KEY_1 no configurado", provider, "config", 500, false);
     return {
       url: "https://integrate.api.nvidia.com/v1/chat/completions",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
@@ -139,7 +138,7 @@ class SseTokenReader {
 function retryableStatus(status: number): boolean {
   return [408, 425, 429, 500, 502, 503, 504].includes(status);
 }
-const PROVIDERS: StreamProvider[] = ["nvidia-1", "nvidia-2", "pollinations", "deepseek", "gemini", "openrouter"];
+const PROVIDERS: StreamProvider[] = ["nvidia-1", "pollinations", "deepseek", "gemini", "openrouter"];
 
 export type ChatStreamHandle = {
   provider: StreamProvider; firstDelta: string;
