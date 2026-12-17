@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../core/api.dart';
+import '../../core/auth_controller.dart';
 import 'auth_screen.dart';
 import '../widgets/numi_loading_animation.dart';
 
-class ResetPasswordScreen extends StatefulWidget {
+class ResetPasswordScreen extends ConsumerStatefulWidget {
   const ResetPasswordScreen({super.key});
 
   @override
-  State<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
+  ConsumerState<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
 }
 
-class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
+class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
 
@@ -87,10 +88,14 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
 
   Future<void> _returnToLogin() async {
     try {
-      await Supabase.instance.client.auth.signOut();
-    } catch (_) {}
-
-    ApiClient.setToken(null);
+      await ref.read(authControllerProvider.notifier).signOut();
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _error = 'No se pudo cerrar la sesión. Inténtalo de nuevo.',
+      );
+      return;
+    }
 
     if (!mounted) return;
 

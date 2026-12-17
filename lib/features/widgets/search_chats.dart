@@ -152,18 +152,21 @@ class _SearchChatsSheetState extends ConsumerState<SearchChatsSheet> {
                       itemCount: _filtered.length,
                       itemBuilder: (context, index) {
                         final chat = _filtered[index];
-                        return ListTile(
-                          leading: Icon(
-                            chat.mode == 'coder'
-                                ? NumiIcons.code_rounded
-                                : NumiIcons.chat_bubble_outline,
-                            color: palette.accent,
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            leading: Icon(
+                              chat.mode == 'coder'
+                                  ? NumiIcons.code_rounded
+                                  : NumiIcons.chat_bubble_outline,
+                              color: palette.accent,
+                            ),
+                            title: Text(
+                              chat.title,
+                              style: TextStyle(color: palette.textPrimary),
+                            ),
+                            onTap: () => Navigator.of(context).pop(chat),
                           ),
-                          title: Text(
-                            chat.title,
-                            style: TextStyle(color: palette.textPrimary),
-                          ),
-                          onTap: () => Navigator.of(context).pop(chat),
                         );
                       },
                     ),
