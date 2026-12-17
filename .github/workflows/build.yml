@@ -90,6 +90,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get --enforce-lockfile
 
+      - name: Analyze Flutter
+        run: flutter analyze --no-fatal-infos
+
       - name: Build signed APK and AAB
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/keystore/numination-release.jks
