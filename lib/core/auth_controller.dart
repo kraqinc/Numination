@@ -111,6 +111,7 @@ class AuthController extends Notifier<AuthState> with WidgetsBindingObserver {
   StreamSubscription<supabase.AuthState>? _sub;
   int _syncGeneration = 0;
   bool _passwordRecoveryActive = false;
+  bool _signOutInProgress = false;
 
   @override
   AuthState build() {
@@ -297,10 +298,35 @@ class AuthController extends Notifier<AuthState> with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
+    if (_signOutInProgress) return;
+
+    final client = supabase.Supabase.instance.client;
+    final session = client.auth.currentSession;
+
     _passwordRecoveryActive = false;
     _passwordRecoveryLinkPending = false;
-    ApiClient.setToken(null);
-    await supabase.Supabase.instance.client.auth.signOut();
+    _syncGeneration++;
+
+    if (session == null) {
+      ApiClient.setToken(null);
+      state = const AuthUnauthenticated();
+      return;
+    }
+
+    _signOutInProgress = true;
+    try {
+      await client.auth.signOut();
+    } finally {
+      _signOutInProgress = false;
+
+      final currentSession = client.auth.currentSession;
+      if (currentSession == null) {
+        ApiClient.setToken(null);
+        state = const AuthUnauthenticated();
+      } else {
+        ApiClient.setToken(currentSession.accessToken);
+      }
+    }
   }
 
   @override

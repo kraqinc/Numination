@@ -174,13 +174,21 @@ class _ConfirmAgeScreenState extends ConsumerState<ConfirmAgeScreen> {
         } catch (_) {}
       }
     } finally {
-      await Supabase.instance.client.auth.signOut();
+      await _signOut();
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _signOut() async {
-    await Supabase.instance.client.auth.signOut();
+    try {
+      await ref.read(authControllerProvider.notifier).signOut();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _errorText = 'No se pudo cerrar la sesión. Inténtalo de nuevo.',
+        );
+      }
+    }
   }
 
   @override
