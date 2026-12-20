@@ -18,6 +18,16 @@ import 'core/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  try {
+    await _startNumination();
+  } catch (error, stackTrace) {
+    debugPrint('[NuminationStartup] $error');
+    debugPrintStack(stackTrace: stackTrace);
+    runApp(_StartupFailureApp(details: error.toString()));
+  }
+}
+
+Future<void> _startNumination() async {
   await dotenv.load(fileName: '.env');
 
   if (Env.supabaseUrl.isEmpty || Env.supabasePublishableKey.isEmpty) {
@@ -119,3 +129,83 @@ class _MissingEnvApp extends StatelessWidget {
 // numination-build--refresh-2026
 
 // numgination-build--refresh-2026
+
+
+class _StartupFailureApp extends StatelessWidget {
+  const _StartupFailureApp({required this.details});
+
+  final String details;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Numination',
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(AppPalette.of(AppThemeMode.dark)),
+      home: Scaffold(
+        backgroundColor: const Color(0xFF101010),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFFF7777),
+                      size: 42,
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Numination no pudo iniciar',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Color(0xFFF5F5F7),
+                        fontSize: 23,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'El inicio falló antes de abrir la interfaz. El detalle también quedó registrado en Logcat con la etiqueta NuminationStartup.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Color(0xFFA1A1A6),
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF171719),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFF343434)),
+                      ),
+                      child: SelectableText(
+                        details,
+                        style: const TextStyle(
+                          color: Color(0xFFF0F0F0),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: main,
+                      child: const Text('Reintentar'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

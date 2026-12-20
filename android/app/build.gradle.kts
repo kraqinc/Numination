@@ -67,9 +67,12 @@ android {
             }
             signingConfig = signingConfigs.getByName("release")
 
-            isMinifyEnabled = true
+            // Keep Android release startup predictable while validating
+            // plugin registration on real devices. Re-enable R8 only after
+            // verifying all native plugins on physical Android devices.
+            isMinifyEnabled = false
 
-            isShrinkResources = true
+            isShrinkResources = false
         }
     }
 }
