@@ -15,6 +15,7 @@ import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
 import '../screens/custom_strings.dart';
 import '../screens/projects_screen.dart';
+import '../screens/notification_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/shared_chats.dart';
 
@@ -58,6 +59,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   List<ChatSession> _chats = [];
   String? _resolvedAvatarUrl;
   String? _resolvedDisplayName;
+  String? _resolvedTier;
 
   @override
   void initState() {
@@ -132,6 +134,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   Future<void> _loadProfile() async {
     String? avatarUrl;
     String? displayName;
+    String? tier;
 
     try {
       final response = await ApiClient.get('/auth/me');
@@ -141,6 +144,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
       if (user is Map) {
         avatarUrl = user['avatarUrl']?.toString();
         displayName = user['displayName']?.toString();
+        tier = user['tier']?.toString();
       }
     } catch (_) {}
 
@@ -160,6 +164,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     setState(() {
       _resolvedAvatarUrl = avatarUrl;
       _resolvedDisplayName = displayName;
+      _resolvedTier = tier;
     });
   }
 
@@ -475,247 +480,147 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     final english = AppErrorMessages.isEnglish;
     final username = _resolvedDisplayName?.trim().isNotEmpty == true
         ? _resolvedDisplayName!.trim()
-        : (english ? 'Your account' : 'Tu cuenta');
+        : (english ? 'Your account' : 'Usuario');
+    final rawTier = _resolvedTier?.trim().toUpperCase();
+    final tier = switch (rawTier) {
+      'FREE' || 'BASIC' => 'Basic',
+      'PRO' => 'Pro',
+      'MAX' => 'Max',
+      'BUSINESS' => 'Business',
+      _ => rawTier == null || rawTier.isEmpty ? null : rawTier,
+    };
 
     return Drawer(
-      width: widget.desktopSidebar ? 304 : MediaQuery.sizeOf(context).width,
+      width: widget.desktopSidebar ? 304 : MediaQuery.sizeOf(context).width * 0.86,
       backgroundColor: palette.surface,
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (!widget.desktopSidebar)
-                      IconButton(
-                        tooltip: english ? 'Close panel' : 'Cerrar panel',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          LucideIcons.panelLeft,
-                          color: palette.textPrimary,
-                          size: 22,
-                        ),
-                      ),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        widget.desktopSidebar ? 4 : 8,
-                        widget.desktopSidebar ? 2 : 12,
-                        4,
-                        12,
-                      ),
-                      child: Text(
-                        'Numination',
-                        style: TextStyle(
-                          color: palette.textPrimary,
-                          fontFamily: 'serif',
-                          fontSize: widget.desktopSidebar ? 20 : 38,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: -1.2,
-                        ),
-                      ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Numination',
+                      style: TextStyle(color: palette.textPrimary, fontSize: 21, fontWeight: FontWeight.w700, letterSpacing: -0.5),
                     ),
-                  ],
-                ),
+                  ),
+                  IconButton(
+                    tooltip: english ? 'Close' : 'Cerrar',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(LucideIcons.panelLeftClose, color: palette.textPrimary),
+                  ),
+                  IconButton(
+                    tooltip: english ? 'Search chats' : 'Buscar chats',
+                    onPressed: () {
+                      if (!widget.desktopSidebar) Navigator.of(context).pop();
+                      widget.onSearchChats();
+                    },
+                    icon: Icon(LucideIcons.search, color: palette.textPrimary),
+                  ),
+                ],
               ),
-
-              Material(
+            ),
+            Divider(height: 1, color: palette.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Material(
                 color: palette.surfaceAlt,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   onTap: () {
                     if (!widget.desktopSidebar) Navigator.of(context).pop();
                     widget.onNewChat();
                   },
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     child: Row(
                       children: [
-                        Icon(
-                          LucideIcons.plus,
-                          color: palette.textPrimary,
-                          size: 23,
-                        ),
+                        Icon(LucideIcons.squarePen, color: palette.textPrimary, size: 21),
                         const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            english ? 'New chat' : 'Nuevo chat',
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
+                        Text(english ? 'New chat' : 'Chat nuevo', style: TextStyle(color: palette.textPrimary, fontSize: 15, fontWeight: FontWeight.w600)),
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              _DrawerItem(
-                icon: LucideIcons.search,
-                label: english ? 'Search' : 'Buscar',
-                color: palette.textPrimary,
-                onTap: () {
-                  if (!widget.desktopSidebar) Navigator.of(context).pop();
-                  widget.onSearchChats();
-                },
-              ),
-              _DrawerItem(
-                icon: LucideIcons.folder,
-                label: english ? 'Projects' : 'Proyectos',
-                color: palette.textPrimary,
-                onTap: () {
-                  if (!widget.desktopSidebar) Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ProjectsScreen()),
-                  );
-                },
-              ),
-              _DrawerItem(
-                icon: LucideIcons.users,
-                label: english ? 'Shared chats' : 'Chats compartidos',
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      SharedChatsScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              _DrawerItem(
-                icon: LucideIcons.package,
-                label: context.l10n.artifacts,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) => ArtifactsScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              _DrawerItem(
-                icon: LucideIcons.plug,
-                label: context.l10n.connectors,
-                color: palette.textPrimary,
-                onTap: () => _openDrawerModule(
-                  (desktopSheet) =>
-                      ConnectorsScreen(desktopSheet: desktopSheet),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Divider(color: palette.border, height: 1),
-              ),
-              Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => setState(() => _chatsExpanded = !_chatsExpanded),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          LucideIcons.messagesSquare,
-                          size: 19,
-                          color: palette.textPrimary,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Chats',
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          _chatsExpanded
-                              ? LucideIcons.chevronDown
-                              : LucideIcons.chevronRight,
-                          size: 20,
-                          color: palette.textPrimary,
-                        ),
-                      ],
-                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Column(
+                children: [
+                  _DrawerItem(
+                    icon: LucideIcons.folder,
+                    label: english ? 'Projects' : 'Proyectos',
+                    color: palette.textPrimary,
+                    onTap: () {
+                      if (!widget.desktopSidebar) Navigator.of(context).pop();
+                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProjectsScreen()));
+                    },
                   ),
-                ),
+                  _DrawerItem(
+                    icon: LucideIcons.bell,
+                    label: english ? 'Notifications' : 'Notificaciones',
+                    color: palette.textPrimary,
+                    onTap: () {
+                      if (!widget.desktopSidebar) Navigator.of(context).pop();
+                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NotificationScreen()));
+                    },
+                  ),
+                  _DrawerItem(
+                    icon: LucideIcons.plug,
+                    label: context.l10n.connectors,
+                    color: palette.textPrimary,
+                    onTap: () => _openDrawerModule((desktopSheet) => ConnectorsScreen(desktopSheet: desktopSheet)),
+                  ),
+                ],
               ),
-              if (_chatsExpanded) ...[
-                const SizedBox(height: 4),
-                Expanded(
-                  child: _isLoading
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+              child: Row(
+                children: [
+                  Text(english ? 'RECENTS' : 'RECIENTES', style: TextStyle(color: palette.textSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.7)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: NumiSkeleton(kind: NumiSkeletonKind.homeHistory, dense: true))
+                  : _chats.isEmpty
                       ? Center(
-                          child: const NumiSkeleton(
-                            kind: NumiSkeletonKind.homeHistory,
-                            dense: true,
+                          child: Text(
+                            english ? 'Your recent chats will appear here.' : 'Tus chats recientes aparecerán aquí.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: palette.textSecondary, fontSize: 13),
                           ),
                         )
-                      : _chats.isEmpty
-                      ? const SizedBox.shrink()
                       : ListView.separated(
-                          padding: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                           itemCount: _chats.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 4),
+                          separatorBuilder: (_, _) => const SizedBox(height: 3),
                           itemBuilder: (context, index) {
                             final chat = _chats[index];
                             return Material(
-                              color: palette.surfaceAlt.withValues(alpha: 0.48),
-                              borderRadius: BorderRadius.circular(12),
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
                               child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(10),
                                 onTap: () {
-                                  if (!widget.desktopSidebar) {
-                                    Navigator.of(context).pop();
-                                  }
+                                  if (!widget.desktopSidebar) Navigator.of(context).pop();
                                   widget.onSelectChat(chat);
                                 },
                                 onLongPress: () => _showChatActions(chat),
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 11,
-                                    vertical: 10,
-                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
                                   child: Row(
                                     children: [
-                                      Icon(
-                                        chat.mode == 'coder'
-                                            ? LucideIcons.code2
-                                            : LucideIcons.messageCircle,
-                                        color: palette.textSecondary,
-                                        size: 18,
-                                      ),
-                                      const SizedBox(width: 10),
+                                      Icon(chat.mode == 'coder' ? LucideIcons.code2 : LucideIcons.messageCircle, size: 19, color: palette.textSecondary),
+                                      const SizedBox(width: 12),
                                       Expanded(
-                                        child: Text(
-                                          chat.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: palette.textPrimary,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                      Icon(
-                                        LucideIcons.chevronRight,
-                                        size: 15,
-                                        color: palette.textSecondary.withValues(
-                                          alpha: 0.7,
-                                        ),
+                                        child: Text(chat.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
                                       ),
                                     ],
                                   ),
@@ -724,107 +629,49 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                             );
                           },
                         ),
-                ),
-              ] else
-                const Spacer(),
-              ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Divider(color: palette.border, height: 1),
-                ),
-                Material(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () =>
-                        _openDrawerModule((_) => const CustomStringsScreen()),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 7,
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 17,
-                            backgroundColor: palette.surfaceAlt,
-                            backgroundImage: _resolvedAvatarUrl != null
-                                ? NetworkImage(_resolvedAvatarUrl!)
-                                : null,
-                            child: _resolvedAvatarUrl == null
-                                ? Icon(
-                                    LucideIcons.userRound,
-                                    size: 17,
-                                    color: palette.textSecondary,
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  username,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                if (widget.email.isNotEmpty)
-                                  Text(
-                                    widget.email,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: palette.textSecondary,
-                                      fontSize: 10,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: english ? 'Settings' : 'Ajustes',
-                            onPressed: () => _openDrawerModule(
-                              (desktopSheet) =>
-                                  SettingsScreen(desktopSheet: desktopSheet),
-                            ),
-                            icon: Icon(
-                              LucideIcons.settings2,
-                              color: palette.textSecondary,
-                              size: 17,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: english ? 'Sign out' : 'Cerrar sesión',
-                            onPressed: () async {
-                              await ref
-                                  .read(authControllerProvider.notifier)
-                                  .signOut();
-                            },
-                            icon: Icon(
-                              LucideIcons.logOut,
-                              color: palette.textSecondary,
-                              size: 17,
-                            ),
-                          ),
-                        ],
-                      ),
+            ),
+            Divider(height: 1, color: palette.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 20,
+                    backgroundColor: palette.surfaceAlt,
+                    backgroundImage: _resolvedAvatarUrl == null ? null : NetworkImage(_resolvedAvatarUrl!),
+                    child: _resolvedAvatarUrl == null
+                        ? Text(username.isNotEmpty ? username[0].toUpperCase() : 'U', style: TextStyle(color: palette.textPrimary, fontWeight: FontWeight.w700))
+                        : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(username, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.textPrimary, fontSize: 14, fontWeight: FontWeight.w700)),
+                        Text(
+                          tier == null ? widget.email : 'Plan $tier',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: palette.textSecondary, fontSize: 12),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
-            ],
-          ),
+                  IconButton(
+                    tooltip: english ? 'Settings' : 'Configuración',
+                    onPressed: () => _openDrawerModule((desktopSheet) => SettingsScreen(desktopSheet: desktopSheet)),
+                    icon: Icon(LucideIcons.settings, color: palette.textPrimary, size: 21),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
+
 }
 
 class _DrawerItem extends StatelessWidget {

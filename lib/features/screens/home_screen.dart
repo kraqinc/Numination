@@ -236,8 +236,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   int _chatRevision = 0;
   Offset? _mobileGestureStart;
   int? _mobileGesturePointer;
-  List<int> _mobilePromptStarterIndices = <int>[0, 1, 2, 3, 4, 5];
-  int _mobilePromptStarterCursor = 6;
 
   // Créditos
   int? _creditsBalance;
@@ -678,37 +676,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       for (final item in items)
         _PromptStarter(label: item.$1, prompt: item.$2, icon: item.$3),
     ];
-  }
-
-  List<_PromptStarter> get _mobileVisiblePromptStarters {
-    final all = _promptStarters;
-    return [
-      for (final index in _mobilePromptStarterIndices)
-        if (index >= 0 && index < all.length) all[index],
-    ];
-  }
-
-  void _showMoreMobilePromptStarters() {
-    final all = _promptStarters;
-    final currentIndices = _mobilePromptStarterIndices.toSet();
-    final remainingCount = all.length - currentIndices.length;
-    if (remainingCount <= 0 || all.length <= 1) return;
-
-    final nextIndices = <int>[];
-    var cursor = _mobilePromptStarterCursor;
-
-    while (nextIndices.length < math.min(6, remainingCount)) {
-      final candidate = cursor % all.length;
-      cursor++;
-      if (!currentIndices.contains(candidate)) {
-        nextIndices.add(candidate);
-      }
-    }
-
-    setState(() {
-      _mobilePromptStarterIndices = nextIndices;
-      _mobilePromptStarterCursor = cursor % all.length;
-    });
   }
 
   void _selectPromptStarter(_PromptStarter starter) {
@@ -2344,7 +2311,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final isMobile = isPhonePlatform || MediaQuery.sizeOf(context).width < 520;
     final english = AppErrorMessages.isEnglish;
     final email = auth is AuthAuthenticated ? auth.email : '';
-    final mobilePromptStarters = _mobileVisiblePromptStarters;
+    final mobilePromptStarters = _promptStarters;
 
     Widget mobilePromptRow(List<_PromptStarter> starters) {
       return SizedBox(
@@ -2604,8 +2571,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                       Text(
                                         isMobile
                                             ? (english
-                                                  ? 'What’s on your mind?'
-                                                  : '¿Qué tienes en mente?')
+                                                  ? 'How can I help you today?'
+                                                  : '¿En qué puedo ayudarte hoy?')
                                             : (english
                                                   ? 'Ready when you are.'
                                                   : 'Listo cuando quieras.'),
@@ -2618,126 +2585,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                         ),
                                       ),
                                       if (isMobile) ...[
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          english
-                                              ? 'Ask a question, explore an idea, or start something new.'
-                                              : 'Pregunta, explora una idea o empieza algo nuevo.',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            color: palette.textSecondary,
-                                            fontSize: 13,
+                                        const SizedBox(height: 22),
+                                        SizedBox(
+                                          height: 38,
+                                          child: mobilePromptRow(
+                                            mobilePromptStarters
+                                                .where((item) => mobilePromptStarters.indexOf(item).isEven)
+                                                .toList(),
                                           ),
                                         ),
-                                        const SizedBox(height: 20),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                english
-                                                    ? 'TRY A SUGGESTION'
-                                                    : 'PRUEBA UNA IDEA',
-                                                style: TextStyle(
-                                                  color: palette.textSecondary,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.8,
-                                                ),
-                                              ),
-                                            ),
-                                            TextButton.icon(
-                                              onPressed:
-                                                  _showMoreMobilePromptStarters,
-                                              icon: const Icon(
-                                                LucideIcons.refreshCw,
-                                                size: 14,
-                                              ),
-                                              label: Text(
-                                                english
-                                                    ? 'Show more'
-                                                    : 'Mostrar más',
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              style: TextButton.styleFrom(
-                                                foregroundColor:
-                                                    palette.textSecondary,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 4,
-                                                    ),
-                                                minimumSize: Size.zero,
-                                                tapTargetSize:
-                                                    MaterialTapTargetSize
-                                                        .shrinkWrap,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 6),
+                                        const SizedBox(height: 9),
                                         SizedBox(
-                                          height: 82,
-                                          child: ClipRect(
-                                            child: AnimatedSwitcher(
-                                              duration: const Duration(
-                                                milliseconds: 260,
-                                              ),
-                                              switchInCurve:
-                                                  Curves.easeOutCubic,
-                                              switchOutCurve:
-                                                  Curves.easeInCubic,
-                                              transitionBuilder: (
-                                                child,
-                                                animation,
-                                              ) {
-                                                final outgoing =
-                                                    animation.status ==
-                                                    AnimationStatus.reverse;
-                                                final position = Tween<Offset>(
-                                                  begin: outgoing
-                                                      ? Offset.zero
-                                                      : const Offset(0.10, 0),
-                                                  end: outgoing
-                                                      ? const Offset(-0.10, 0)
-                                                      : Offset.zero,
-                                                ).animate(
-                                                  CurvedAnimation(
-                                                    parent: animation,
-                                                    curve: Curves.easeInOutCubic,
-                                                  ),
-                                                );
-                                                return FadeTransition(
-                                                  opacity: animation,
-                                                  child: SlideTransition(
-                                                    position: position,
-                                                    child: child,
-                                                  ),
-                                                );
-                                              },
-                                              child: Column(
-                                                key: ValueKey(
-                                                  _mobilePromptStarterIndices
-                                                      .join(','),
-                                                ),
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  mobilePromptRow(
-                                                    mobilePromptStarters
-                                                        .take(3)
-                                                        .toList(),
-                                                  ),
-                                                  const SizedBox(height: 6),
-                                                  mobilePromptRow(
-                                                    mobilePromptStarters
-                                                        .skip(3)
-                                                        .take(3)
-                                                        .toList(),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
+                                          height: 38,
+                                          child: mobilePromptRow(
+                                            mobilePromptStarters
+                                                .where((item) => mobilePromptStarters.indexOf(item).isOdd)
+                                                .toList(),
                                           ),
                                         ),
                                       ] else ...[
@@ -2876,31 +2739,21 @@ class _TopBar extends ConsumerWidget {
             IconButton(
               tooltip: 'Abrir menú',
               onPressed: onMenuTap,
-              icon: Icon(LucideIcons.panelLeft, color: palette.textPrimary),
+              icon: Icon(LucideIcons.menu, color: palette.textPrimary),
             ),
-            const SizedBox(width: 4),
-            const Spacer(),
-            Text(
-              'Numination',
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.3,
-              ),
+            IconButton(
+              tooltip: context.l10n.searchChats,
+              onPressed: onSearchTap,
+              icon: Icon(LucideIcons.search, color: palette.textPrimary),
             ),
             const Spacer(),
             IconButton(
-              tooltip: 'Modo privado',
-              visualDensity: VisualDensity.compact,
-              onPressed: onGhostTap,
-              icon: Icon(
-                LucideIcons.hatGlasses,
-                color: palette.textSecondary,
-                size: 21,
-              ),
+              tooltip: 'Nuevo chat',
+              onPressed: onNewChatTap,
+              icon: Icon(LucideIcons.squarePen, color: palette.textPrimary),
             ),
           ],
+          if (desktop)          ],
           if (desktop)
             IconButton(
               tooltip: 'Modo privado',
