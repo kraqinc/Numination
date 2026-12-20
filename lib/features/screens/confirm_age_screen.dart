@@ -123,6 +123,10 @@ class _ConfirmAgeScreenState extends ConsumerState<ConfirmAgeScreen> {
     }
   }
 
+  Future<void> _signOut() async {
+    await ref.read(authControllerProvider.notifier).signOut();
+  }
+
   Widget _confirmBody() {
     final canContinue = _confirmed && !_isLoading;
     return SingleChildScrollView(
@@ -238,6 +242,22 @@ class _ConfirmAgeScreenState extends ConsumerState<ConfirmAgeScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _bg,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: _banned ? _bannedBody() : _confirmBody(),
+          ),
+        ),
+      ),
     );
   }
 }

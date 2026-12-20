@@ -3594,9 +3594,9 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 16),
                               ),
-                              const Text(
+                              Text(
                                 _coderProviderLabel(_coderProvider),
-                                style: TextStyle(fontSize: 11),
+                                style: const TextStyle(fontSize: 11),
                               ),
                             ],
                           ),
