@@ -236,6 +236,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   int _chatRevision = 0;
   Offset? _mobileGestureStart;
   int? _mobileGesturePointer;
+  List<int> _mobilePromptStarterIndices = <int>[0, 1, 2, 3, 4, 5];
+  int _mobilePromptStarterCursor = 6;
 
   // Créditos
   int? _creditsBalance;
@@ -390,6 +392,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final items = english
         ? <(String, String, IconData)>[
             (
+              'Design an interface',
+              'Design an interface for [product] with a [visual style] direction.',
+              LucideIcons.layoutDashboard,
+            ),
+            (
+              'Design a mobile app',
+              'Help me design the screens and flow for a mobile app about [idea].',
+              LucideIcons.smartphone,
+            ),
+            (
+              'Summarize an article',
+              'Summarize this article into its key ideas: [paste text or link].',
+              LucideIcons.fileText,
+            ),
+            (
+              'Explain code',
+              'Explain what this code does, step by step: [code].',
+              LucideIcons.code,
+            ),
+            (
+              'Create a project idea',
+              'Suggest a practical project idea about [topic] and break it into steps.',
+              LucideIcons.lightbulb,
+            ),
+            (
+              'Write an essay',
+              'Help me outline an essay about [topic], with a thesis and arguments.',
+              LucideIcons.notebookPen,
+            ),
+            (
+              'Translate text',
+              'Translate this text into [language], preserving its tone: [text].',
+              LucideIcons.languages,
+            ),
+            (
+              'Create an image',
+              'Create an image of [visual description].',
+              LucideIcons.image,
+            ),
+            (
               'Find me a book',
               'Help me find a book about [topic].',
               LucideIcons.bookOpen,
@@ -491,6 +533,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             ),
           ]
         : <(String, String, IconData)>[
+            (
+              'Diseña una interfaz',
+              'Diseña una interfaz para [producto] con un estilo [referencia visual].',
+              LucideIcons.layoutDashboard,
+            ),
+            (
+              'Diseña una app móvil',
+              'Ayúdame a diseñar las pantallas y el flujo de una app móvil sobre [idea].',
+              LucideIcons.smartphone,
+            ),
+            (
+              'Resume un artículo',
+              'Resume este artículo en sus ideas principales: [pega el texto o enlace].',
+              LucideIcons.fileText,
+            ),
+            (
+              'Explica código',
+              'Explícame qué hace este código paso a paso: [código].',
+              LucideIcons.code,
+            ),
+            (
+              'Crea una idea de proyecto',
+              'Propón una idea de proyecto sobre [tema] y divídela en pasos.',
+              LucideIcons.lightbulb,
+            ),
+            (
+              'Escribe un ensayo',
+              'Ayúdame a estructurar un ensayo sobre [tema], con tesis y argumentos.',
+              LucideIcons.notebookPen,
+            ),
+            (
+              'Traduce un texto',
+              'Traduce este texto al [idioma] y conserva su tono: [texto].',
+              LucideIcons.languages,
+            ),
+            (
+              'Crea una imagen',
+              'Crea una imagen de [descripción visual].',
+              LucideIcons.image,
+            ),
             (
               'Busca un libro',
               'Ayúdame a buscar un libro sobre [tema].',
@@ -596,6 +678,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       for (final item in items)
         _PromptStarter(label: item.$1, prompt: item.$2, icon: item.$3),
     ];
+  }
+
+  List<_PromptStarter> get _mobileVisiblePromptStarters {
+    final all = _promptStarters;
+    return [
+      for (final index in _mobilePromptStarterIndices)
+        if (index >= 0 && index < all.length) all[index],
+    ];
+  }
+
+  void _showMoreMobilePromptStarters() {
+    final all = _promptStarters;
+    final currentIndices = _mobilePromptStarterIndices.toSet();
+    final remainingCount = all.length - currentIndices.length;
+    if (remainingCount <= 0 || all.length <= 1) return;
+
+    final nextIndices = <int>[];
+    var cursor = _mobilePromptStarterCursor;
+
+    while (nextIndices.length < math.min(6, remainingCount)) {
+      final candidate = cursor % all.length;
+      cursor++;
+      if (!currentIndices.contains(candidate)) {
+        nextIndices.add(candidate);
+      }
+    }
+
+    setState(() {
+      _mobilePromptStarterIndices = nextIndices;
+      _mobilePromptStarterCursor = cursor % all.length;
+    });
   }
 
   void _selectPromptStarter(_PromptStarter starter) {
@@ -2231,6 +2344,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final isMobile = isPhonePlatform || MediaQuery.sizeOf(context).width < 520;
     final english = AppErrorMessages.isEnglish;
     final email = auth is AuthAuthenticated ? auth.email : '';
+    final mobilePromptStarters = _mobileVisiblePromptStarters;
+
+    Widget mobilePromptRow(List<_PromptStarter> starters) {
+      return SizedBox(
+        height: 38,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.zero,
+          itemCount: starters.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final starter = starters[index];
+            return ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              label: Text(
+                starter.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onPressed: () => _selectPromptStarter(starter),
+              backgroundColor: palette.surface,
+              side: BorderSide(color: palette.border),
+              labelStyle: TextStyle(
+                color: palette.textSecondary,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+            );
+          },
+        ),
+      );
+    }
 
     final availableModes =
         ref.watch(aiModesControllerProvider).value ?? const <AiModeConfig>[];
@@ -2482,79 +2629,115 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                             fontSize: 13,
                                           ),
                                         ),
-                                        const SizedBox(height: 24),
-                                        SizedBox(
-                                          height: 78,
-                                          child: ListView.separated(
-                                            scrollDirection: Axis.horizontal,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                            ),
-                                            itemCount: 3,
-                                            separatorBuilder: (_, _) =>
-                                                const SizedBox(width: 9),
-                                            itemBuilder: (context, index) {
-                                              final starter =
-                                                  _promptStarters[index];
-                                              return SizedBox(
-                                                width: 148,
-                                                child: OutlinedButton(
-                                                  onPressed: () =>
-                                                      _selectPromptStarter(
-                                                        starter,
-                                                      ),
-                                                  style: OutlinedButton.styleFrom(
-                                                    alignment:
-                                                        Alignment.centerLeft,
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 12,
-                                                          vertical: 10,
-                                                        ),
-                                                    side: BorderSide(
-                                                      color: palette.border,
-                                                    ),
-                                                    backgroundColor:
-                                                        palette.surface,
-                                                    foregroundColor:
-                                                        palette.textPrimary,
-                                                    shape: RoundedRectangleBorder(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            16,
-                                                          ),
-                                                    ),
-                                                  ),
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment
-                                                            .center,
-                                                    children: [
-                                                      Icon(
-                                                        starter.icon,
-                                                        size: 17,
-                                                        color: palette.accent,
-                                                      ),
-                                                      const SizedBox(height: 6),
-                                                      Text(
-                                                        starter.label,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          fontSize: 11,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
+                                        const SizedBox(height: 20),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                english
+                                                    ? 'TRY A SUGGESTION'
+                                                    : 'PRUEBA UNA IDEA',
+                                                style: TextStyle(
+                                                  color: palette.textSecondary,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 0.8,
                                                 ),
-                                              );
-                                            },
+                                              ),
+                                            ),
+                                            TextButton.icon(
+                                              onPressed:
+                                                  _showMoreMobilePromptStarters,
+                                              icon: const Icon(
+                                                LucideIcons.refreshCw,
+                                                size: 14,
+                                              ),
+                                              label: Text(
+                                                english
+                                                    ? 'Show more'
+                                                    : 'Mostrar más',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              style: TextButton.styleFrom(
+                                                foregroundColor:
+                                                    palette.textSecondary,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                    ),
+                                                minimumSize: Size.zero,
+                                                tapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        SizedBox(
+                                          height: 82,
+                                          child: ClipRect(
+                                            child: AnimatedSwitcher(
+                                              duration: const Duration(
+                                                milliseconds: 260,
+                                              ),
+                                              switchInCurve:
+                                                  Curves.easeOutCubic,
+                                              switchOutCurve:
+                                                  Curves.easeInCubic,
+                                              transitionBuilder: (
+                                                child,
+                                                animation,
+                                              ) {
+                                                final outgoing =
+                                                    animation.status ==
+                                                    AnimationStatus.reverse;
+                                                final position = Tween<Offset>(
+                                                  begin: outgoing
+                                                      ? Offset.zero
+                                                      : const Offset(0.10, 0),
+                                                  end: outgoing
+                                                      ? const Offset(-0.10, 0)
+                                                      : Offset.zero,
+                                                ).animate(
+                                                  CurvedAnimation(
+                                                    parent: animation,
+                                                    curve: Curves.easeInOutCubic,
+                                                  ),
+                                                );
+                                                return FadeTransition(
+                                                  opacity: animation,
+                                                  child: SlideTransition(
+                                                    position: position,
+                                                    child: child,
+                                                  ),
+                                                );
+                                              },
+                                              child: Column(
+                                                key: ValueKey(
+                                                  _mobilePromptStarterIndices
+                                                      .join(','),
+                                                ),
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  mobilePromptRow(
+                                                    mobilePromptStarters
+                                                        .take(3)
+                                                        .toList(),
+                                                  ),
+                                                  const SizedBox(height: 6),
+                                                  mobilePromptRow(
+                                                    mobilePromptStarters
+                                                        .skip(3)
+                                                        .take(3)
+                                                        .toList(),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ] else ...[
