@@ -3460,162 +3460,235 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
             : AppBar(
                 automaticallyImplyLeading: false,
                 backgroundColor: palette.background,
-                centerTitle: mobileWorkHome,
-                leading: desktop
-                    ? null
+                elevation: 0,
+                toolbarHeight: 58,
+                leadingWidth: phone ? 88 : 56,
+                leading: phone
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Volver',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            icon: const Icon(LucideIcons.arrowLeft, size: 21),
+                          ),
+                          IconButton(
+                            tooltip: AppLocale.t('project_files'),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                            icon: const Icon(LucideIcons.menu, size: 21),
+                          ),
+                        ],
+                      )
                     : IconButton(
                         tooltip: AppLocale.t('project_files'),
-                        onPressed: () =>
-                            _scaffoldKey.currentState?.openDrawer(),
+                        onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                         icon: const Icon(LucideIcons.menu),
                       ),
                 title: phone
-                    ? TextButton.icon(
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: const Icon(LucideIcons.arrowLeft, size: 19),
-                        label: Text(
-                          AppLocale.t('back_to_chats'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+                    ? PopupMenuButton<String>(
+                        tooltip: 'Opciones del proyecto',
+                        onSelected: (value) {
+                          if (value == 'files') {
+                            _openMobileFiles(palette);
+                          } else if (value == 'projects') {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            value: 'files',
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.folderOpen, size: 18),
+                                const SizedBox(width: 10),
+                                Text(AppLocale.t('project_files')),
+                              ],
+                            ),
                           ),
-                        ),
-                        style: TextButton.styleFrom(
-                          foregroundColor: palette.textPrimary,
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                        ),
-                      )
-                    : mobileWorkHome
-                    ? Container(
-                        height: 38,
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: palette.surfaceAlt,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
+                          PopupMenuItem(
+                            value: 'projects',
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.folder, size: 18),
+                                const SizedBox(width: 10),
+                                const Text('Proyectos'),
+                              ],
+                            ),
+                          ),
+                        ],
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            SizedBox(
-                              width: 104,
-                              child: TextButton(
-                                onPressed: () =>
-                                    Navigator.of(context).maybePop(),
-                                child: Text(
-                                  'Chat',
-                                  style: TextStyle(
-                                    color: palette.textSecondary,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Container(
-                              width: 104,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: palette.surface,
-                                borderRadius: BorderRadius.circular(22),
-                              ),
+                            Flexible(
                               child: Text(
-                                'Coder',
+                                widget.projectName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: palette.textPrimary,
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 3),
+                            Icon(
+                              LucideIcons.chevronDown,
+                              color: palette.textSecondary,
+                              size: 16,
+                            ),
                           ],
                         ),
                       )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.projectName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 16),
+                    : mobileWorkHome
+                        ? Container(
+                            height: 38,
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: palette.surfaceAlt,
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 104,
+                                  child: TextButton(
+                                    onPressed: () => Navigator.of(context).maybePop(),
+                                    child: Text(
+                                      'Chat',
+                                      style: TextStyle(
+                                        color: palette.textSecondary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  width: 104,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: palette.surface,
+                                    borderRadius: BorderRadius.circular(22),
+                                  ),
+                                  child: Text(
+                                    'Coder',
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.projectName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 16),
+                              ),
+                              const Text(
+                                'Numination Coder · Sandbox',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                            ],
                           ),
-                          Text(
-                            '${_coderProviderLabel(_coderProvider)} · Sandbox${_localDirectoryPath == null ? '' : ' · Local'}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ],
-                      ),
                 actions: phone
                     ? [
-                        IconButton(
-                          tooltip: 'Diferencias',
-                          onPressed: _pendingChangeProposal != null
-                              ? _openChangesDiff
-                              : null,
-                          icon: const Icon(LucideIcons.gitCompareArrows),
+                        Container(
+                          height: 36,
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: palette.surfaceAlt,
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () => setState(() => _mobileCoderTab = 1),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: _mobileCoderTab == 1 ? palette.accent : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: Text(
+                                    'Código',
+                                    style: TextStyle(
+                                      color: _mobileCoderTab == 1
+                                          ? const Color(0xFF171717)
+                                          : palette.textSecondary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () => setState(() => _mobileCoderTab = 0),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: _mobileCoderTab == 0 ? palette.accent : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: Text(
+                                    'Chat',
+                                    style: TextStyle(
+                                      color: _mobileCoderTab == 0
+                                          ? const Color(0xFF171717)
+                                          : palette.textSecondary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         IconButton(
-                          tooltip: AppLocale.t('download_project_zip'),
-                          onPressed: _downloadProject,
-                          icon: const Icon(LucideIcons.cloudDownload),
+                          tooltip: 'Abrir vista previa',
+                          onPressed: _openPreview,
+                          icon: const Icon(LucideIcons.eye, size: 21),
                         ),
                       ]
                     : mobileWorkHome
-                    ? [
-                        TextButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const PlansScreen(),
+                        ? [
+                            TextButton.icon(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const PlansScreen(),
+                                ),
+                              ),
+                              icon: const Icon(LucideIcons.sparkles, size: 17),
+                              label: const Text('Gratis'),
                             ),
-                          ),
-                          icon: const Icon(LucideIcons.sparkles, size: 17),
-                          label: const Text('Gratis'),
-                        ),
-                      ]
-                    : phone
-                    ? [
-                        IconButton(
-                          tooltip: AppLocale.t('project_files'),
-                          onPressed: () => _openMobileFiles(palette),
-                          icon: const Icon(LucideIcons.folderOpen),
-                        ),
-                        IconButton(
-                          tooltip: AppLocale.t('undo_changes'),
-                          onPressed: _hasChanges ? _undoChanges : null,
-                          icon: const Icon(LucideIcons.undo2),
-                        ),
-                      ]
-                    : [
-                        IconButton(
-                          tooltip: AppLocale.t('undo_changes'),
-                          onPressed: _hasChanges ? _undoChanges : null,
-                          icon: const Icon(LucideIcons.undo2),
-                        ),
-                        IconButton(
-                          tooltip: _showFiles
-                              ? AppLocale.t('hide_files')
-                              : AppLocale.t('show_files'),
-                          onPressed: () => setState(() {
-                            if (desktop) {
-                              _showDesktopExplorer = !_showDesktopExplorer;
-                            } else {
-                              _mobileCoderTab = 1;
-                              _showFiles = false;
-                            }
-                          }),
-                          icon: Icon(
-                            (desktop ? _showDesktopExplorer : _showFiles)
-                                ? LucideIcons.folderOpen
-                                : LucideIcons.folder,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: AppLocale.t('download_project_zip'),
-                          onPressed: _downloadProject,
-                          icon: const Icon(LucideIcons.download),
-                        ),
-                      ],
+                          ]
+                        : [
+                            IconButton(
+                              tooltip: AppLocale.t('undo_changes'),
+                              onPressed: _hasChanges ? _undoChanges : null,
+                              icon: const Icon(LucideIcons.undo2),
+                            ),
+                            IconButton(
+                              tooltip: AppLocale.t('download_project_zip'),
+                              onPressed: _downloadProject,
+                              icon: const Icon(LucideIcons.download),
+                            ),
+                          ],
               ),
         body: SafeArea(
           child: Listener(
