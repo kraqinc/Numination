@@ -29,6 +29,9 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   List<Project> _projects = [];
   List<ChatSession> _chats = [];
   final Set<String> _expandedProjects = <String>{};
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  String _searchQuery = '';
   String? _errorText;
 
   @override
@@ -108,100 +111,154 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   }
 
   @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = ref.watch(appPaletteProvider);
+    final query = _searchQuery.trim().toLowerCase();
+    final visibleProjects = _projects.where((project) {
+      if (query.isEmpty) return true;
+      return project.name.toLowerCase().contains(query) ||
+          project.description.toLowerCase().contains(query);
+    }).toList();
 
     return Scaffold(
       backgroundColor: palette.background,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         backgroundColor: palette.background,
         elevation: 0,
-        iconTheme: IconThemeData(color: palette.textPrimary),
-        title: Text(
-          AppLocale.t('projects'),
-          style: TextStyle(color: palette.textPrimary),
+        leading: IconButton(
+          tooltip: 'Menú',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: Icon(LucideIcons.menu, color: palette.textPrimary),
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _createProject,
-        backgroundColor: palette.accent,
-        child: const Icon(NumiIcons.add, color: Colors.black),
+        title: IconButton(
+          tooltip: 'Buscar proyectos',
+          onPressed: () => _searchFocus.requestFocus(),
+          icon: Icon(LucideIcons.search, color: palette.textPrimary),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: FilledButton.icon(
+              onPressed: _createProject,
+              icon: const Icon(LucideIcons.plus, size: 18),
+              label: const Text('Nuevo'),
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accent,
+                foregroundColor: const Color(0xFF171717),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(horizontal: 15),
+              ),
+            ),
+          ),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1240),
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: _isLoading
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      const NumiSkeleton(kind: NumiSkeletonKind.projects),
-                    ],
-                  )
-                : _projects.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      SizedBox(
-                        height: MediaQuery.sizeOf(context).height * 0.28,
-                      ),
-                      _EmptyProjectsState(
-                        errorText: _errorText,
-                        palette: palette,
-                      ),
-                    ],
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-                    itemCount: _projects.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      final project = _projects[index];
-                      final expanded = _expandedProjects.contains(project.id);
-                      final chats = _chatsForProject(project);
-
-                      return _ProjectCard(
-                        project: project,
-                        chats: chats,
-                        expanded: expanded,
-                        palette: palette,
-                        onToggle: () => _toggleProject(project.id),
-                        onOpenChat: widget.onOpenChat,
-                        onOpenCoder: () {
-                          final coderChats = chats
-                              .where(
-                                (chat) => chat.mode.toLowerCase() == 'coder',
-                              )
-                              .toList();
-                          final latestChat = coderChats.isEmpty
-                              ? null
-                              : coderChats.first;
-                          Navigator.of(context)
-                              .push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => CoderChatScreen(
-                                    projectId: project.id,
-                                    projectName: project.name,
-                                    chatId: widget.initialPrompt == null
-                                        ? latestChat?.id
-                                        : null,
-                                    initialPrompt: widget.initialPrompt,
-                                  ),
-                                ),
-                              )
-                              .then((_) {
-                                if (mounted) _load();
-                              });
-                        },
-                      );
-                    },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: Text(
+                  AppLocale.t('projects'),
+                  style: TextStyle(color: palette.textPrimary, fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -0.5),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+                child: SizedBox(
+                  height: 52,
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                    style: TextStyle(color: palette.textPrimary, fontSize: 15),
+                    decoration: InputDecoration(
+                      hintText: 'Buscar proyectos...',
+                      hintStyle: TextStyle(color: palette.textSecondary),
+                      prefixIcon: Icon(LucideIcons.search, color: palette.textSecondary),
+                      filled: true,
+                      fillColor: palette.surface,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: palette.border)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: palette.border)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: palette.textSecondary)),
+                    ),
                   ),
+                ),
+              ),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: _load,
+                  child: _isLoading
+                      ? ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.fromLTRB(16, 8, 16, 28), children: const [NumiSkeleton(kind: NumiSkeletonKind.projects)])
+                      : visibleProjects.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                const SizedBox(height: 90),
+                                if (query.isEmpty)
+                                  _EmptyProjectsState(errorText: _errorText, palette: palette)
+                                else
+                                  Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Text('No hay proyectos que coincidan con la búsqueda.', textAlign: TextAlign.center, style: TextStyle(color: palette.textSecondary)),
+                                  ),
+                              ],
+                            )
+                          : ListView.separated(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                              itemCount: visibleProjects.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 14),
+                              itemBuilder: (context, index) {
+                                final project = visibleProjects[index];
+                                final expanded = _expandedProjects.contains(project.id);
+                                final chats = _chatsForProject(project);
+                                return _ProjectCard(
+                                  project: project,
+                                  chats: chats,
+                                  expanded: expanded,
+                                  palette: palette,
+                                  onToggle: () => _toggleProject(project.id),
+                                  onOpenChat: widget.onOpenChat,
+                                  onOpenCoder: () {
+                                    final coderChats = chats.where((chat) => chat.mode.toLowerCase() == 'coder').toList();
+                                    final latestChat = coderChats.isEmpty ? null : coderChats.first;
+                                    Navigator.of(context).push(MaterialPageRoute<void>(
+                                      builder: (_) => CoderChatScreen(
+                                        projectId: project.id,
+                                        projectName: project.name,
+                                        chatId: widget.initialPrompt == null ? latestChat?.id : null,
+                                        initialPrompt: widget.initialPrompt,
+                                      ),
+                                    )).then((_) { if (mounted) _load(); });
+                                  },
+                                );
+                              },
+                            ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
+  }
+}
+
+
+
+class _ProjectCard extends StatelessWidget {
   }
 }
 

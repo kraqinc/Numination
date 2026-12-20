@@ -25,6 +25,7 @@ class _NotificationScreenState extends ConsumerState<NotificationScreen>
   bool _busy = false;
   String? _error;
   int _unread = 0;
+  String _filter = 'all';
 
   @override
   void initState() {
@@ -205,6 +206,34 @@ class _NotificationScreenState extends ConsumerState<NotificationScreen>
   @override
   Widget build(BuildContext context) {
     final palette = ref.watch(appPaletteProvider);
+    final visibleItems = _items.where((item) {
+      if (_filter == 'unread') return item['read'] != true;
+      if (_filter == 'system') {
+        final type = item['type']?.toString().toUpperCase() ?? '';
+        return type == 'SYSTEM' || type.startsWith('SYSTEM_');
+      }
+      return true;
+    }).toList();
+
+    Widget filterChip(String value, String label) {
+      final selected = _filter == value;
+      return ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => setState(() => _filter = value),
+        showCheckmark: false,
+        selectedColor: palette.accent,
+        backgroundColor: Colors.transparent,
+        side: BorderSide(color: selected ? palette.accent : palette.border),
+        labelStyle: TextStyle(
+          color: selected ? const Color(0xFF171717) : palette.textPrimary,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          fontSize: 13,
+        ),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      );
+    }
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -213,254 +242,142 @@ class _NotificationScreenState extends ConsumerState<NotificationScreen>
         backgroundColor: palette.background,
         elevation: 0,
         iconTheme: IconThemeData(color: palette.textPrimary),
-        title: Row(
-          children: [
-            const Icon(LucideIcons.bellRing, size: 21),
-            const SizedBox(width: 10),
-            const Text('Notificaciones'),
-            if (_unread > 0) ...[
-              const SizedBox(width: 9),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: palette.accent.withValues(alpha: .16),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '$_unread',
-                  style: TextStyle(
-                    color: palette.accent,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        title: Text('Notificaciones', style: TextStyle(color: palette.textPrimary)),
         actions: [
+          if (_unread > 0)
+            TextButton(
+              onPressed: _markAllRead,
+              style: TextButton.styleFrom(foregroundColor: palette.textPrimary),
+              child: const Text('Marcar leídas'),
+            ),
           if (widget.desktopSheet)
             IconButton(
               tooltip: 'Cerrar',
               onPressed: () => Navigator.of(context).pop(),
               icon: const Icon(Icons.close_rounded),
             ),
-
-          IconButton(
-            tooltip: 'Actualizar',
-            onPressed: () => _load(),
-            icon: const Icon(LucideIcons.refreshCw),
-          ),
-          if (_unread > 0)
-            IconButton(
-              tooltip: 'Marcar todo como leído',
-              onPressed: _markAllRead,
-              icon: const Icon(LucideIcons.checkCheck),
-            ),
         ],
       ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 260),
-        switchInCurve: Curves.easeOutCubic,
-        child: _loading && _items.isEmpty
-            ? const Center(
-                key: ValueKey('loading'),
-                child: NumiSkeleton(kind: NumiSkeletonKind.notifications),
-              )
-            : _error != null && _items.isEmpty
-            ? Center(
-                key: const ValueKey('error'),
-                child: Padding(
-                  padding: const EdgeInsets.all(28),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(LucideIcons.cloudOff, size: 38),
-                      const SizedBox(height: 14),
-                      Text(_error!, textAlign: TextAlign.center),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: () => _load(),
-                        icon: const Icon(LucideIcons.refreshCw),
-                        label: const Text('Intentar de nuevo'),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            : RefreshIndicator(
-                key: const ValueKey('feed'),
-                onRefresh: _load,
-                child: _items.isEmpty
-                    ? ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          const SizedBox(height: 100),
-                          Icon(
-                            LucideIcons.bellOff,
-                            size: 42,
-                            color: palette.textSecondary,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Todo al día',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
+      body: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 14),
+            child: Row(
+              children: [
+                filterChip('all', 'Todas'),
+                const SizedBox(width: 8),
+                filterChip('unread', 'No leídas'),
+                const SizedBox(width: 8),
+                filterChip('system', 'Sistema'),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: palette.border),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: _loading && _items.isEmpty
+                  ? const Center(child: NumiSkeleton(kind: NumiSkeletonKind.notifications))
+                  : _error != null && _items.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(28),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(LucideIcons.cloudOff, size: 38),
+                                const SizedBox(height: 14),
+                                Text(_error!, textAlign: TextAlign.center),
+                                const SizedBox(height: 14),
+                                FilledButton.icon(onPressed: () => _load(), icon: const Icon(LucideIcons.refreshCw), label: const Text('Intentar de nuevo')),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Aquí aparecerán los avisos reales de tu cuenta y tus proyectos.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: palette.textSecondary),
-                          ),
-                        ],
-                      )
-                    : ListView.separated(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
-                        itemCount: _items.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 9),
-                        itemBuilder: (context, index) {
-                          final item = _items[index];
-                          final read = item['read'] == true;
-                          final title =
-                              item['title']?.toString() ?? 'Notificación';
-                          final message = item['message']?.toString() ?? '';
-                          return TweenAnimationBuilder<double>(
-                            key: ValueKey(item['id'] ?? index),
-                            tween: Tween(begin: .94, end: 1),
-                            duration: Duration(
-                              milliseconds:
-                                  190 + (index.clamp(0, 8).toInt() * 35),
-                            ),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, value, child) => Opacity(
-                              opacity: value.clamp(0, 1),
-                              child: Transform.translate(
-                                offset: Offset(0, (1 - value) * 14),
-                                child: Transform.scale(
-                                  scale: value,
-                                  child: child,
-                                ),
-                              ),
-                            ),
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
-                                onTap: () => _markRead(item),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  padding: const EdgeInsets.all(14),
-                                  decoration: BoxDecoration(
-                                    color: read
-                                        ? palette.surface
-                                        : palette.accent.withValues(alpha: .09),
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: read
-                                          ? palette.border
-                                          : palette.accent.withValues(
-                                              alpha: .42,
-                                            ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _load,
+                          child: visibleItems.isEmpty
+                              ? ListView(
+                                  physics: const AlwaysScrollableScrollPhysics(),
+                                  children: [
+                                    const SizedBox(height: 100),
+                                    Icon(LucideIcons.bellOff, size: 42, color: palette.textSecondary),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      _items.isEmpty ? 'Todo al día' : 'No hay notificaciones en este filtro',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: palette.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
                                     ),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Container(
-                                        width: 42,
-                                        height: 42,
-                                        decoration: BoxDecoration(
-                                          color: palette.accent.withValues(
-                                            alpha: .12,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            13,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          _iconFor(
-                                            item['type']?.toString() ?? '',
-                                          ),
-                                          color: palette.accent,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    title,
-                                                    maxLines: 2,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color:
-                                                          palette.textPrimary,
-                                                      fontWeight: read
-                                                          ? FontWeight.w600
-                                                          : FontWeight.w800,
+                                    const SizedBox(height: 6),
+                                    Text('Aquí aparecerán los avisos de tu cuenta y tus proyectos.', textAlign: TextAlign.center, style: TextStyle(color: palette.textSecondary)),
+                                  ],
+                                )
+                              : ListView.separated(
+                                  physics: const AlwaysScrollableScrollPhysics(),
+                                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+                                  itemCount: visibleItems.length,
+                                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                                  itemBuilder: (context, index) {
+                                    final item = visibleItems[index];
+                                    final read = item['read'] == true;
+                                    final title = item['title']?.toString() ?? 'Notificación';
+                                    final message = item['message']?.toString() ?? '';
+                                    return Material(
+                                      color: palette.surface,
+                                      borderRadius: BorderRadius.circular(17),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(17),
+                                        onTap: () => _markRead(item),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(16),
+                                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(17), border: Border.all(color: palette.border)),
+                                          child: Row(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 3),
+                                                child: Icon(_iconFor(item['type']?.toString() ?? ''), color: palette.textPrimary, size: 25),
+                                              ),
+                                              const SizedBox(width: 14),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: palette.textPrimary, fontWeight: FontWeight.w700, fontSize: 15, height: 1.35)),
+                                                        ),
+                                                        if (!read)
+                                                          Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.accent, shape: BoxShape.circle)),
+                                                      ],
                                                     ),
-                                                  ),
-                                                ),
-                                                if (!read)
-                                                  Container(
-                                                    width: 7,
-                                                    height: 7,
-                                                    decoration: BoxDecoration(
-                                                      color: palette.accent,
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                            if (message.isNotEmpty) ...[
-                                              const SizedBox(height: 5),
-                                              Text(
-                                                message,
-                                                style: TextStyle(
-                                                  color: palette.textSecondary,
-                                                  height: 1.4,
+                                                    if (message.isNotEmpty) ...[
+                                                      const SizedBox(height: 7),
+                                                      Text(message, style: TextStyle(color: palette.textSecondary, height: 1.45, fontSize: 14)),
+                                                    ],
+                                                    const SizedBox(height: 9),
+                                                    Text(_relativeTime(item['createdAt'] ?? item['created_at']), style: TextStyle(color: palette.textSecondary, fontSize: 11)),
+                                                  ],
                                                 ),
                                               ),
                                             ],
-                                            const SizedBox(height: 8),
-                                            Text(
-                                              _relativeTime(
-                                                item['createdAt'] ??
-                                                    item['created_at'],
-                                              ),
-                                              style: TextStyle(
-                                                color: palette.textSecondary
-                                                    .withValues(alpha: .85),
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                          ],
+                                          ),
                                         ),
                                       ),
-                                    ],
-                                  ),
+                                    );
+                                  },
                                 ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
+                        ),
+            ),
+          ),
+        ],
       ),
     );
   }
+}
+
+
+
 }
