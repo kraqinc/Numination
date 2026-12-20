@@ -2753,7 +2753,6 @@ class _TopBar extends ConsumerWidget {
               icon: Icon(LucideIcons.squarePen, color: palette.textPrimary),
             ),
           ],
-          if (desktop)          ],
           if (desktop)
             IconButton(
               tooltip: 'Modo privado',

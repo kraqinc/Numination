@@ -268,4 +268,3 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
     );
   }
 }
-}

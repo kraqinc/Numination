@@ -256,12 +256,6 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
   }
 }
 
-
-
-class _ProjectCard extends StatelessWidget {
-  }
-}
-
 class _ProjectCard extends StatelessWidget {
   const _ProjectCard({
     required this.project,
