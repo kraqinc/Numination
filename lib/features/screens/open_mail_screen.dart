@@ -27,7 +27,6 @@ class _OpenMailScreenState extends ConsumerState<OpenMailScreen> {
   static const _border = Color(0xFF343434);
   static const _text = Color(0xFFF2F2F2);
   static const _muted = Color(0xFF929292);
-  static const _purple = Color(0xFF9362E8);
   static const _cream = Color(0xFFF3F0E9);
   static const _error = Color(0xFFFF8888);
   static const _success = Color(0xFF9BD7AE);

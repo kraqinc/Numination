@@ -3595,7 +3595,7 @@ class _CoderChatScreenState extends ConsumerState<CoderChatScreen> {
                                 style: const TextStyle(fontSize: 16),
                               ),
                               const Text(
-                                'Numination Coder · Sandbox',
+                                _coderProviderLabel(_coderProvider),
                                 style: TextStyle(fontSize: 11),
                               ),
                             ],

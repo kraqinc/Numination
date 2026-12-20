@@ -26,18 +26,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
 
-  bool _passwordStep = true;
-  bool _showEmailForm = true;
   bool _isLoading = false;
   bool _showPassword = false;
   bool _isSendingReset = false;
   String? _errorText;
   String? _successText;
 
-  static const _ink = AuthColors.text;
-  static const _navy = AuthColors.accent;
-  static const _muted = AuthColors.muted;
-  static const _line = AuthColors.borderStrong;
 
   @override
   void dispose() {
@@ -50,62 +44,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   bool _isValidEmail(String email) =>
       RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(email.trim());
-
-  void _continueWithEmail() {
-    final email = _emailController.text.trim();
-    if (!_isValidEmail(email)) {
-      setState(() {
-        _errorText = 'Ingresa un correo electrónico válido.';
-        _successText = null;
-      });
-      return;
-    }
-
-    setState(() {
-      _passwordStep = true;
-      _errorText = null;
-      _successText = null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _passwordFocus.requestFocus();
-    });
-  }
-
-  void _useAnotherEmail() {
-    setState(() {
-      _passwordStep = false;
-      _passwordController.clear();
-      _errorText = null;
-      _successText = null;
-      _showPassword = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _emailFocus.requestFocus();
-    });
-  }
-
-  void _useEmailSignIn() {
-    setState(() {
-      _showEmailForm = true;
-      _errorText = null;
-      _successText = null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _emailFocus.requestFocus();
-    });
-  }
-
-  void _backToSignInOptions() {
-    setState(() {
-      _showEmailForm = false;
-      _passwordStep = false;
-      _emailController.clear();
-      _passwordController.clear();
-      _errorText = null;
-      _successText = null;
-      _showPassword = false;
-    });
-  }
 
   Future<void> _signInWithPassword() async {
     final email = _emailController.text.trim();
@@ -477,7 +415,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     required Widget icon,
     required String label,
     required VoidCallback onPressed,
-    bool primary = false,
   }) {
     return SizedBox(
       height: 52,
@@ -521,69 +458,4 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       ),
     );
   }
-}
-
-class _NuminationMark extends StatelessWidget {
-  const _NuminationMark({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _NuminationMarkPainter(),
-    );
-  }
-}
-
-class _NuminationMarkPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / 40, size.height / 40);
-
-    final navy = Paint()
-      ..color = const Color(0xFF202744)
-      ..style = PaintingStyle.fill;
-
-    final violet = Paint()
-      ..shader = const LinearGradient(
-        colors: [Color(0xFF4438CE), Color(0xFF8060FF)],
-      ).createShader(const Rect.fromLTWH(0, 0, 40, 40));
-
-    final left = Path()
-      ..moveTo(3, 7)
-      ..quadraticBezierTo(3, 1, 9, 1)
-      ..quadraticBezierTo(12, 1, 15, 5)
-      ..lineTo(35, 23)
-      ..lineTo(35, 33)
-      ..quadraticBezierTo(35, 39, 29, 39)
-      ..lineTo(7, 20)
-      ..lineTo(7, 10)
-      ..close();
-
-    final right = Path()
-      ..moveTo(35, 7)
-      ..lineTo(35, 29)
-      ..quadraticBezierTo(35, 37, 28, 37)
-      ..lineTo(19, 29)
-      ..lineTo(27, 22)
-      ..lineTo(29, 24)
-      ..lineTo(29, 8)
-      ..close();
-
-    canvas.drawPath(left, navy);
-    canvas.drawPath(right, violet);
-    canvas.drawCircle(
-      const Offset(32, 5),
-      3,
-      Paint()..color = const Color(0xFF8060FF),
-    );
-
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _NuminationMarkPainter oldDelegate) => false;
 }

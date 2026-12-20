@@ -7,17 +7,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/adaptive_bottom_sheet.dart';
 import '../../core/api.dart';
 import '../../core/error_messages.dart';
-import '../../core/auth_controller.dart';
 import '../../core/l10n_extensions.dart';
 import '../../core/models.dart' show AiModeConfig, ChatSession, Project;
 import '../../core/theme_controller.dart';
-import '../screens/artifacts_screen.dart';
 import '../screens/connectors_screen.dart';
-import '../screens/custom_strings.dart';
 import '../screens/projects_screen.dart';
 import '../screens/notification_screen.dart';
 import '../screens/settings_screen.dart';
-import '../screens/shared_chats.dart';
 
 import 'numi_skeleton.dart';
 
@@ -55,7 +51,6 @@ class AppDrawer extends ConsumerStatefulWidget {
 
 class _AppDrawerState extends ConsumerState<AppDrawer> {
   bool _isLoading = true;
-  bool _chatsExpanded = true;
   List<ChatSession> _chats = [];
   String? _resolvedAvatarUrl;
   String? _resolvedDisplayName;
