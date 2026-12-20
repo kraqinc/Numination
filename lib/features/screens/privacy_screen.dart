@@ -7,6 +7,7 @@ import '../../core/i18n.dart';
 import '../../core/theme_controller.dart';
 import 'package:numination/core/numi_icons.dart';
 import '../widgets/numi_loading_animation.dart';
+import 'memory_screen.dart';
 
 class PrivacyScreen extends ConsumerStatefulWidget {
   const PrivacyScreen({super.key});
@@ -16,8 +17,6 @@ class PrivacyScreen extends ConsumerStatefulWidget {
 }
 
 class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
-  bool _shareUsageData = false;
-  bool _saveHistory = true;
   bool _isDeleting = false;
 
   Future<void> _deleteAllChats() async {
@@ -71,9 +70,9 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
       );
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -100,48 +99,110 @@ class _PrivacyScreenState extends ConsumerState<PrivacyScreen> {
         ),
       ),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          SwitchListTile(
-            value: _saveHistory,
-            onChanged: (v) => setState(() => _saveHistory = v),
-            activeThumbColor: palette.accent,
-            title: Text(
-              'Guardar historial de chats',
-              style: TextStyle(color: palette.textPrimary),
-            ),
-            subtitle: Text(
-              'Tus chats normales (no incógnito) se guardan en tu cuenta',
-              style: TextStyle(color: palette.textSecondary, fontSize: 12),
+          Text(
+            'TUS DATOS',
+            style: TextStyle(
+              color: palette.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
             ),
           ),
-          SwitchListTile(
-            value: _shareUsageData,
-            onChanged: (v) => setState(() => _shareUsageData = v),
-            activeThumbColor: palette.accent,
-            title: Text(
-              'Compartir datos de uso anónimos',
-              style: TextStyle(color: palette.textPrimary),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: palette.border),
             ),
-            subtitle: Text(
-              'Ayuda a mejorar Numination',
-              style: TextStyle(color: palette.textSecondary, fontSize: 12),
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 5,
+              ),
+              leading: Icon(
+                Icons.psychology_alt_outlined,
+                color: palette.textPrimary,
+              ),
+              title: Text(
+                'Memoria guardada',
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                'Consulta y administra los recuerdos que Numination conserva.',
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                color: palette.textSecondary,
+              ),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const MemoryScreen(),
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-          ListTile(
-            leading: Icon(NumiIcons.delete_outline, color: Colors.redAccent),
-            title: const Text(
-              'Eliminar todos mis chats',
-              style: TextStyle(color: Colors.redAccent),
+          const SizedBox(height: 18),
+          Text(
+            'ACCIONES PERMANENTES',
+            style: TextStyle(
+              color: palette.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
             ),
-            onTap: _isDeleting ? null : _deleteAllChats,
-            trailing: _isDeleting
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: NumiLoadingAnimation(),
-                  )
-                : null,
+          ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: palette.border),
+            ),
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 6,
+              ),
+              leading: const Icon(
+                NumiIcons.delete_outline,
+                color: Colors.redAccent,
+              ),
+              title: const Text(
+                'Eliminar todos mis chats',
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                'Borra tus conversaciones normales y sus mensajes.',
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+              onTap: _isDeleting ? null : _deleteAllChats,
+              trailing: _isDeleting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: NumiLoadingAnimation(),
+                    )
+                  : Icon(
+                      Icons.chevron_right_rounded,
+                      color: palette.textSecondary,
+                    ),
+            ),
           ),
         ],
       ),

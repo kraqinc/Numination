@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/adaptive_bottom_sheet.dart';
 import '../../core/error_messages.dart';
@@ -257,6 +258,90 @@ class UpdateBottomSheets {
               ),
             );
           },
+        );
+      },
+    );
+  }
+
+  static Future<void> showAndroidVersionInfo(BuildContext context) async {
+    if (!Platform.isAndroid) return;
+
+    final english = AppErrorMessages.isEnglish;
+    final installed = await PackageInfo.fromPlatform();
+    if (!context.mounted) return;
+
+    await showAdaptiveBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final colors = Theme.of(sheetContext).colorScheme;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, color: colors.primary, size: 26),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      english ? 'About Numination' : 'Acerca de Numination',
+                      style: Theme.of(sheetContext).textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              _VersionRow(
+                label: english ? 'Installed version' : 'Versión instalada',
+                value: installed.version,
+              ),
+              const SizedBox(height: 12),
+              _VersionRow(
+                label: english ? 'Build' : 'Compilación',
+                value: installed.buildNumber,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                english
+                    ? 'When automatic updates are enabled, Numination checks for Android releases in the background.'
+                    : 'Con las actualizaciones automáticas activadas, Numination busca nuevas versiones de Android en segundo plano.',
+                style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final uri = Uri.parse('https://github.com/kraqinc/Numination/releases');
+                    final opened = await launchUrl(
+                      uri,
+                      mode: LaunchMode.externalApplication,
+                    );
+                    if (!opened && sheetContext.mounted) {
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            english
+                                ? 'Could not open GitHub Releases.'
+                                : 'No se pudo abrir GitHub Releases.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  label: Text(english ? 'View releases' : 'Ver versiones publicadas'),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

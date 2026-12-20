@@ -65,7 +65,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final response = await ApiClient.get('/credits');
       final data = ApiClient.decode(response) as Map<String, dynamic>;
       credits = (data['balance'] as num?)?.toInt();
-      final rawResetAt = data['creditsResetAt'];
+      final rawResetAt = data['nextResetAt'] ?? data['creditsResetAt'];
       if (rawResetAt is String) {
         resetAt = DateTime.tryParse(rawResetAt)?.toLocal();
       }
@@ -109,41 +109,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ],
     );
 
-    final content = isWide
-        ? Row(
-            children: [
-              SizedBox(
-                width: 205,
-                child: ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 16, 10, 16),
-                  itemCount: categories.length,
-                  itemBuilder: (context, index) {
-                    final category = categories[index];
-                    final selected = index == _selectedCategory;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: ListTile(
-                        dense: true,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        selected: selected,
-                        selectedTileColor: palette.surfaceAlt,
-                        leading: Icon(category.icon, size: 18, color: selected ? palette.accent : palette.textSecondary),
-                        title: Text(
-                          category.title,
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 13,
-                            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                        ),
-                        onTap: () => setState(() => _selectedCategory = index),
-                      ),
-                    );
-                  },
+    final categoryLayout = Row(
+      children: [
+        SizedBox(
+          width: 205,
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 16, 10, 16),
+            itemCount: categories.length,
+            itemBuilder: (context, index) {
+              final category = categories[index];
+              final selected = index == _selectedCategory;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  selected: selected,
+                  selectedTileColor: palette.surfaceAlt,
+                  leading: Icon(
+                    category.icon,
+                    size: 18,
+                    color: selected ? palette.accent : palette.textSecondary,
+                  ),
+                  title: Text(
+                    category.title,
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                  onTap: () => setState(() => _selectedCategory = index),
                 ),
+              );
+            },
+          ),
+        ),
+        VerticalDivider(width: 1, color: palette.border),
+        Expanded(
+          child: _categoryContent(categories[_selectedCategory], palette),
+        ),
+      ],
+    );
+
+    final content = isWide
+        ? Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                child: _accountSummaryCard(palette, email),
               ),
-              VerticalDivider(width: 1, color: palette.border),
-              Expanded(child: _categoryContent(categories[_selectedCategory], palette)),
+              Divider(height: 1, color: palette.border),
+              Expanded(child: categoryLayout),
             ],
           )
         : mobileContent;
@@ -365,6 +384,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ? 'Installed version and available updates'
                   : 'Versión instalada y actualizaciones disponibles',
               onTap: () => UpdateBottomSheets.showVersionInfo(context),
+            ),
+          if (Platform.isAndroid)
+            tile(
+              icon: LucideIcons.info,
+              title: AppErrorMessages.isEnglish
+                  ? 'About Numination'
+                  : 'Acerca de Numination',
+              subtitle: AppErrorMessages.isEnglish
+                  ? 'Installed version and published releases'
+                  : 'Versión instalada y versiones publicadas',
+              onTap: () => UpdateBottomSheets.showAndroidVersionInfo(context),
             ),
           SwitchListTile(
             secondary: Icon(
