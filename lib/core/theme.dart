@@ -74,13 +74,13 @@ class AppPalette {
 
     return AppPalette(
       mode: mode,
-      background: const Color(0xFF0B0B0C),
-      surface: const Color(0xFF171719),
-      surfaceAlt: const Color(0xFF232326),
-      textPrimary: const Color(0xFFF5F5F7),
-      textSecondary: const Color(0xFFA1A1A6),
-      border: const Color(0xFF333336),
-      accent: const Color(0xFF0A84FF),
+      background: const Color(0xFF101010),
+      surface: const Color(0xFF171717),
+      surfaceAlt: const Color(0xFF202020),
+      textPrimary: const Color(0xFFF4F4F4),
+      textSecondary: const Color(0xFFA0A0A0),
+      border: const Color(0xFF343434),
+      accent: const Color(0xFFF3F0E9),
       isDark: true,
     );
   }
@@ -137,7 +137,7 @@ ThemeData buildTheme(AppPalette palette) {
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: palette.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF171717),
         minimumSize: const Size(44, 44),
         padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 12),
         elevation: 0,
@@ -171,7 +171,7 @@ ThemeData buildTheme(AppPalette palette) {
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: palette.accent,
-      foregroundColor: Colors.white,
+      foregroundColor: const Color(0xFF171717),
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),

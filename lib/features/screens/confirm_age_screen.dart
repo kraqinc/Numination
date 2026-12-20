@@ -40,11 +40,11 @@ class _ConfirmAgeScreenState extends ConsumerState<ConfirmAgeScreen> {
   bool _banned = false;
   String? _errorText;
 
-  static const _bg = Color(0xFFF7F9F8);
-  static const _navy = Color(0xFF16325C);
-  static const _ink = Color(0xFF111111);
-  static const _muted = Color(0xFF8A8A8A);
-  static const _line = Color(0xFFD4D4D4);
+  static const _bg = Color(0xFF101010);
+  static const _navy = Color(0xFFF3F0E9);
+  static const _ink = Color(0xFFF2F2F2);
+  static const _muted = Color(0xFF929292);
+  static const _line = Color(0xFF343434);
 
   @override
   void initState() {
@@ -217,132 +217,74 @@ class _ConfirmAgeScreenState extends ConsumerState<ConfirmAgeScreen> {
 
   Widget _confirmBody() {
     final canContinue = _confirmed && !_isLoading;
-
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Text(
-          'Confirm you\'re\n14 or older.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 32,
-            fontWeight: FontWeight.w800,
-            height: 1.12,
-            letterSpacing: -0.6,
-            color: _ink,
-          ),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'Si eres menor de 14 años no puedes entrar\ny tu cuenta será baneada.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 14, height: 1.4, color: _muted),
-        ),
-        const SizedBox(height: 36),
-        Material(
-          color: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(
-              color: _confirmed ? _navy : _line,
-              width: _confirmed ? 1.6 : 1,
-            ),
-          ),
-          child: InkWell(
-            onTap: _isLoading
-                ? null
-                : () => setState(() => _confirmed = !_confirmed),
-            borderRadius: BorderRadius.circular(20),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 18, 16),
-              child: Row(
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: _confirmed ? _navy : Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _confirmed ? _navy : const Color(0xFFB8B8B8),
-                        width: 1.4,
-                      ),
-                    ),
-                    child: _confirmed
-                        ? const Icon(Icons.check, size: 16, color: Colors.white)
-                        : null,
-                  ),
-                  const SizedBox(width: 14),
-                  const Expanded(
-                    child: Text(
-                      'Confirmo que tengo 14 años o más',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
-                        color: _ink,
-                      ),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 30),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(alignment: Alignment.centerLeft, child: IconButton(tooltip: 'Volver', onPressed: _isLoading ? null : _signOut, icon: const Icon(Icons.arrow_back, color: _ink, size: 25))),
+          const SizedBox(height: 24),
+          Center(child: Container(width: 112, height: 112, decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF171717), border: Border.all(color: _line)), child: const Icon(Icons.verified_user_outlined, color: _ink, size: 58))),
+          const SizedBox(height: 30),
+          const Text('Confirma tu edad', textAlign: TextAlign.center, style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, height: 1.12, letterSpacing: -0.6, color: _ink)),
+          const SizedBox(height: 14),
+          const Text('Para continuar usando Numination, confirma que cumples con el requisito mínimo de edad.', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, height: 1.45, color: _muted)),
+          const SizedBox(height: 34),
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(20), border: Border.all(color: _line)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Material(
+                  color: const Color(0xFF101010),
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    onTap: _isLoading ? null : () => setState(() => _confirmed = !_confirmed),
+                    borderRadius: BorderRadius.circular(14),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(color: _confirmed ? _navy : Colors.transparent, borderRadius: BorderRadius.circular(7), border: Border.all(color: _confirmed ? _navy : _line, width: 1.4)),
+                          child: _confirmed ? const Icon(Icons.check, size: 19, color: Color(0xFF171717)) : null,
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Confirmo que tengo 14 años o más', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, height: 1.3, color: _ink)),
+                          SizedBox(height: 7),
+                          Text.rich(TextSpan(style: TextStyle(fontSize: 13, height: 1.45, color: _muted), children: [
+                            TextSpan(text: 'Acepto los '),
+                            TextSpan(text: 'Términos de servicio', style: TextStyle(color: _ink)),
+                            TextSpan(text: ' y la '),
+                            TextSpan(text: 'Política de privacidad', style: TextStyle(color: _ink)),
+                            TextSpan(text: ' de Numination.'),
+                          ])),
+                        ])),
+                      ]),
                     ),
                   ),
+                ),
+                if (_errorText != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_errorText!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFF8888), fontSize: 13)),
                 ],
-              ),
+                const SizedBox(height: 18),
+                SizedBox(height: 54, child: ElevatedButton(
+                  onPressed: canContinue ? _onContinue : null,
+                  style: ElevatedButton.styleFrom(backgroundColor: _navy, foregroundColor: const Color(0xFF171717), disabledBackgroundColor: const Color(0xFF555555), disabledForegroundColor: const Color(0xFFB0B0B0), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  child: _isLoading ? const SizedBox(width: 20, height: 20, child: NumiLoadingAnimation()) : const Text('Confirmar y continuar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                )),
+              ],
             ),
           ),
-        ),
-        if (_errorText != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            _errorText!,
-            style: const TextStyle(color: Color(0xFFC23B3B), fontSize: 13),
-          ),
+          const SizedBox(height: 24),
+          const Text('Esta verificación nos ayuda a mantener un entorno seguro para todos.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.45, color: _muted)),
         ],
-        const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          height: 50,
-          child: ElevatedButton(
-            onPressed: canContinue ? _onContinue : null,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _navy,
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: _navy.withValues(alpha: 0.28),
-              disabledForegroundColor: Colors.white.withValues(alpha: 0.85),
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(28),
-              ),
-            ),
-            child: _isLoading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: NumiLoadingAnimation(),
-                  )
-                : const Text(
-                    'Continuar  →',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.1,
-                    ),
-                  ),
-          ),
-        ),
-        const SizedBox(height: 28),
-        GestureDetector(
-          onTap: _isLoading ? null : _onUnderage,
-          child: const Text(
-            'Tengo menos de 14 años',
-            style: TextStyle(
-              fontSize: 14,
-              color: _muted,
-              decoration: TextDecoration.underline,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-      ],
+      ),
     );
   }
 

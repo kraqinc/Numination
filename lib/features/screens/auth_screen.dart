@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/auth_controller.dart';
 import '../../core/env.dart';
 import '../../core/error_messages.dart';
+import '../../core/theme.dart';
 import '../widgets/numi_loading_animation.dart';
 import 'confirm_age_screen.dart';
 import 'create_acc.dart';
@@ -25,18 +26,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
 
-  bool _passwordStep = false;
-  bool _showEmailForm = false;
+  bool _passwordStep = true;
+  bool _showEmailForm = true;
   bool _isLoading = false;
   bool _showPassword = false;
   bool _isSendingReset = false;
   String? _errorText;
   String? _successText;
 
-  static const _ink = Color(0xFF101116);
-  static const _navy = Color(0xFF1E2A4B);
-  static const _muted = Color(0xFF7C8094);
-  static const _line = Color(0xFFE2E4EE);
+  static const _ink = AuthColors.text;
+  static const _navy = AuthColors.accent;
+  static const _muted = AuthColors.muted;
+  static const _line = AuthColors.borderStrong;
 
   @override
   void dispose() {
@@ -336,7 +337,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       if (mounted) setState(() => _isLoading = false);
     }
   }
-
+ 
   Widget _field({
     required TextEditingController controller,
     required FocusNode focusNode,
@@ -349,7 +350,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     ValueChanged<String>? onSubmitted,
   }) {
     return SizedBox(
-      height: 62,
+      height: 54,
       child: TextField(
         controller: controller,
         focusNode: focusNode,
@@ -360,284 +361,108 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         autocorrect: false,
         enableSuggestions: !obscure,
         onSubmitted: onSubmitted,
-        cursorColor: _navy,
-        style: const TextStyle(
-          color: Color(0xFF14151A),
-          fontSize: 15.5,
-          fontWeight: FontWeight.w500,
-        ),
+        cursorColor: AuthColors.accent,
+        style: const TextStyle(color: AuthColors.text, fontSize: 15),
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: const TextStyle(
-            color: Color(0xFF8B8FA3),
-            fontSize: 15.5,
-            fontWeight: FontWeight.w500,
-          ),
-          prefixIcon: Padding(
-            padding: const EdgeInsets.only(left: 20, right: 13),
-            child: Icon(icon, size: 21, color: const Color(0xFF1F2A4A)),
-          ),
-          prefixIconConstraints: const BoxConstraints(minWidth: 58),
+          hintStyle: const TextStyle(color: AuthColors.muted, fontSize: 15),
           suffixIcon: suffix,
           filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 18,
-            vertical: 18,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(40),
-            borderSide: const BorderSide(color: _line),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(40),
-            borderSide: const BorderSide(color: _navy, width: 1.2),
-          ),
-          disabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(40),
-            borderSide: const BorderSide(color: _line),
-          ),
+          fillColor: const Color(0xFF101010),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 16),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AuthColors.borderStrong)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AuthColors.borderStrong)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AuthColors.text, width: 1.2)),
         ),
       ),
     );
   }
 
+ 
   Widget _buildForm({required bool desktop}) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
+        constraints: const BoxConstraints(maxWidth: 560),
         child: SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: desktop ? 32 : 24,
-            vertical: desktop ? 44 : 24,
-          ),
+          padding: EdgeInsets.symmetric(horizontal: desktop ? 32 : 24, vertical: 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _NuminationMark(size: 42),
               const SizedBox(height: 28),
-              Text(
-                _showEmailForm
-                    ? (_passwordStep
-                          ? 'Te damos la bienvenida'
-                          : 'Inicia sesión')
-                    : 'Inicia sesión en\nNumination',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: _ink,
-                  fontSize: desktop ? 30 : 27,
-                  height: 1.16,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.8,
-                ),
-              ),
+              const Text('Iniciar sesión', textAlign: TextAlign.center, style: TextStyle(color: AuthColors.text, fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: -0.8)),
               const SizedBox(height: 10),
-              Text(
-                _showEmailForm && _passwordStep
-                    ? _emailController.text.trim()
-                    : 'Elige cómo quieres continuar',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: _muted,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w400,
+              const Text('Bienvenido de nuevo a Numination', textAlign: TextAlign.center, style: TextStyle(color: AuthColors.muted, fontSize: 16)),
+              const SizedBox(height: 34),
+              Container(
+                padding: EdgeInsets.all(desktop ? 28 : 20),
+                decoration: BoxDecoration(color: const Color(0xFF151515), borderRadius: BorderRadius.circular(18), border: Border.all(color: AuthColors.borderStrong)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('Correo electrónico', style: TextStyle(color: AuthColors.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    _field(controller: _emailController, focusNode: _emailFocus, hint: 'nombre@ejemplo.com', icon: Icons.mail_outline_rounded, keyboardType: TextInputType.emailAddress, action: TextInputAction.next),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        const Expanded(child: Text('Contraseña', style: TextStyle(color: AuthColors.text, fontSize: 14, fontWeight: FontWeight.w600))),
+                        TextButton(
+                          onPressed: _isLoading || _isSendingReset ? null : _sendPasswordReset,
+                          style: TextButton.styleFrom(foregroundColor: AuthColors.muted, padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                          child: const Text('¿Olvidaste tu contraseña?', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _field(controller: _passwordController, focusNode: _passwordFocus, hint: '••••••••', icon: Icons.lock_outline_rounded, obscure: !_showPassword, action: TextInputAction.done, onSubmitted: (_) => _signInWithPassword(), suffix: IconButton(
+                      tooltip: _showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña',
+                      onPressed: () => setState(() => _showPassword = !_showPassword),
+                      icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: AuthColors.muted),
+                    )),
+                    if (_errorText != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_errorText!, textAlign: TextAlign.center, style: const TextStyle(color: AuthColors.error, fontSize: 13)),
+                    ],
+                    if (_successText != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_successText!, textAlign: TextAlign.center, style: const TextStyle(color: AuthColors.success, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      height: 52,
+                      child: ElevatedButton(
+                        onPressed: _isLoading ? null : _signInWithPassword,
+                        style: ElevatedButton.styleFrom(backgroundColor: AuthColors.accent, foregroundColor: const Color(0xFF171717), disabledBackgroundColor: const Color(0xFFB7B4AD), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                        child: _isLoading ? const SizedBox(width: 21, height: 21, child: NumiLoadingAnimation()) : const Text('Continuar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        const Expanded(child: Divider(color: AuthColors.borderStrong)),
+                        Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('o', style: TextStyle(color: AuthColors.muted))),
+                        const Expanded(child: Divider(color: AuthColors.borderStrong)),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    _authOptionButton(label: 'Continuar con Google', icon: Image.asset('assets/images/google.png', width: 21, height: 21), onPressed: _onGoogleSignIn),
+                    const SizedBox(height: 10),
+                    _authOptionButton(label: 'Continuar con GitHub', icon: Image.asset('assets/images/github.png', width: 21, height: 21), onPressed: _onGithubSignIn),
+                  ],
                 ),
               ),
-              const SizedBox(height: 32),
-              if (!_showEmailForm) ...[
-                _authOptionButton(
-                  label: 'Continuar con Google',
-                  icon: Image.asset(
-                    'assets/images/google.png',
-                    width: 20,
-                    height: 20,
-                  ),
-                  onPressed: _onGoogleSignIn,
-                  primary: true,
-                ),
-                const SizedBox(height: 11),
-                _authOptionButton(
-                  label: 'Continuar con GitHub',
-                  icon: Image.asset(
-                    'assets/images/github.png',
-                    width: 20,
-                    height: 20,
-                  ),
-                  onPressed: _onGithubSignIn,
-                ),
-                const SizedBox(height: 11),
-                _authOptionButton(
-                  label: 'Usar correo electrónico',
-                  icon: const Icon(Icons.mail_outline_rounded, size: 20),
-                  onPressed: _useEmailSignIn,
-                ),
-              ] else if (!_passwordStep)
-                _field(
-                  controller: _emailController,
-                  focusNode: _emailFocus,
-                  hint: 'Correo electrónico',
-                  icon: Icons.mail_outline_rounded,
-                  keyboardType: TextInputType.emailAddress,
-                  action: TextInputAction.continueAction,
-                  onSubmitted: (_) => _continueWithEmail(),
-                )
-              else ...[
-                _field(
-                  controller: _passwordController,
-                  focusNode: _passwordFocus,
-                  hint: 'Contraseña',
-                  icon: Icons.lock_outline_rounded,
-                  obscure: !_showPassword,
-                  action: TextInputAction.done,
-                  onSubmitted: (_) => _signInWithPassword(),
-                  suffix: IconButton(
-                    tooltip: _showPassword
-                        ? 'Ocultar contraseña'
-                        : 'Mostrar contraseña',
-                    onPressed: () =>
-                        setState(() => _showPassword = !_showPassword),
-                    icon: Icon(
-                      _showPassword
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      color: const Color(0xFF8B8FA3),
-                    ),
-                  ),
-                ),
-              ],
-              if (_errorText != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _errorText!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Color(0xFFCE3434),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              if (_successText != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _successText!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: _navy,
-                    fontSize: 13,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-              if (_showEmailForm) ...[
-                const SizedBox(height: 16),
-                SizedBox(
-                  height: 54,
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isLoading
-                        ? null
-                        : (_passwordStep
-                              ? _signInWithPassword
-                              : _continueWithEmail),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF191A1B),
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFF777777),
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                    ),
-                    child: _isLoading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: NumiLoadingAnimation(),
-                          )
-                        : const Text(
-                            'Continuar',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                  ),
-                ),
-                if (!_passwordStep) ...[
-                  const SizedBox(height: 12),
-                  TextButton(
-                    onPressed: _isLoading ? null : _backToSignInOptions,
-                    child: const Text('Otras opciones de inicio de sesión'),
-                  ),
-                ],
-                if (_passwordStep) ...[
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: _isLoading ? null : _useAnotherEmail,
-                      style: TextButton.styleFrom(
-                        foregroundColor: _muted,
-                        padding: const EdgeInsets.only(top: 8, left: 2),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                      label: const Text('Usar otro correo'),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  TextButton(
-                    onPressed: _isLoading || _isSendingReset
-                        ? null
-                        : _sendPasswordReset,
-                    child: Text(
-                      _isSendingReset
-                          ? 'Enviando enlace...'
-                          : '¿Olvidaste tu contraseña?',
-                      style: const TextStyle(
-                        color: _muted,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
               const SizedBox(height: 28),
-              Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  const Text(
-                    '¿No tienes una cuenta? ',
-                    style: TextStyle(color: Color(0xFF6F7387), fontSize: 14),
-                  ),
-                  GestureDetector(
-                    onTap: _isLoading
-                        ? null
-                        : () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const CreateAccountScreen(),
-                            ),
-                          ),
-                    child: const Text(
-                      'Regístrate',
-                      style: TextStyle(
-                        color: _ink,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w800,
-                        decoration: TextDecoration.underline,
-                        decorationThickness: 1.4,
-                      ),
+              Center(
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    const Text('¿No tienes una cuenta? ', style: TextStyle(color: AuthColors.muted, fontSize: 14)),
+                    GestureDetector(
+                      onTap: _isLoading ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CreateAccountScreen())),
+                      child: const Text('Regístrate', style: TextStyle(color: AuthColors.text, fontSize: 14, fontWeight: FontWeight.w700)),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 26),
-              const Text(
-                'Al continuar, aceptas los Términos de uso y la Política de privacidad de Numination.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Color(0xFF85899C),
-                  fontSize: 11,
-                  height: 1.45,
+                  ],
                 ),
               ),
             ],
@@ -647,6 +472,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     );
   }
 
+ 
   Widget _authOptionButton({
     required Widget icon,
     required String label,
@@ -659,27 +485,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       child: OutlinedButton(
         onPressed: _isLoading ? null : onPressed,
         style: OutlinedButton.styleFrom(
-          backgroundColor: primary ? const Color(0xFF191A1B) : Colors.white,
-          foregroundColor: primary ? Colors.white : _ink,
-          side: BorderSide(
-            color: primary ? const Color(0xFF191A1B) : const Color(0xFFE1E1E1),
-          ),
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 18),
+          backgroundColor: const Color(0xFF191919),
+          foregroundColor: AuthColors.text,
+          side: const BorderSide(color: AuthColors.borderStrong),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
         ),
         child: Row(
           children: [
             SizedBox(width: 22, height: 22, child: icon),
-            Expanded(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
+            Expanded(child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
             const SizedBox(width: 22),
           ],
         ),
@@ -687,10 +502,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     );
   }
 
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: AuthColors.background,
       body: LayoutBuilder(
         builder: (context, constraints) {
           return SafeArea(

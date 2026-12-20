@@ -20,6 +20,7 @@ class OpenMailScreen extends ConsumerStatefulWidget {
 
 class _OpenMailScreenState extends ConsumerState<OpenMailScreen> {
   final _codeController = TextEditingController();
+  final _codeFocus = FocusNode();
 
   static const _background = Color(0xFF101010);
   static const _surface = Color(0xFF191919);
@@ -39,6 +40,7 @@ class _OpenMailScreenState extends ConsumerState<OpenMailScreen> {
   @override
   void dispose() {
     _codeController.dispose();
+    _codeFocus.dispose();
     super.dispose();
   }
 
@@ -151,296 +153,121 @@ class _OpenMailScreenState extends ConsumerState<OpenMailScreen> {
     );
   }
 
-  Widget _buildBrand() {
-    return RichText(
-      text: const TextSpan(
-        style: TextStyle(
-          fontSize: 27,
-          height: 1,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -1,
+  Widget _codeBoxes() {
+    final code = _codeController.text;
+    return GestureDetector(
+      onTap: () => _codeFocus.requestFocus(),
+      child: SizedBox(
+        height: 58,
+        child: Stack(
+          children: [
+            Row(children: List.generate(6, (index) {
+              final digit = index < code.length ? code[index] : '';
+              final active = index == code.length.clamp(0, 5);
+              return Expanded(
+                child: Container(
+                  height: 58,
+                  margin: EdgeInsets.only(right: index == 5 ? 0 : 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: const Color(0xFF101010), borderRadius: BorderRadius.circular(11), border: Border.all(color: active ? _text : _border, width: active ? 1.7 : 1)),
+                  child: Text(digit, style: const TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w600)),
+                ),
+              );
+            })),
+            Positioned.fill(
+              child: TextField(
+                controller: _codeController,
+                focusNode: _codeFocus,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                onChanged: (_) => setState(() => _errorText = null),
+                onSubmitted: (_) => _verifyCode(),
+                showCursor: false,
+                style: const TextStyle(color: Colors.transparent, fontSize: 22),
+                cursorColor: Colors.transparent,
+                decoration: const InputDecoration(counterText: '', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: EdgeInsets.zero),
+              ),
+            ),
+          ],
         ),
-        children: [
-          TextSpan(text: 'Numi', style: TextStyle(color: _text)),
-          TextSpan(text: 'nation', style: TextStyle(color: _purple)),
-        ],
       ),
     );
   }
 
+
   @override
   Widget build(BuildContext context) {
     final busy = _isVerifying || _isResending;
-
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _useAnotherAccount();
-      },
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) _useAnotherAccount(); },
       child: Scaffold(
         backgroundColor: _background,
         body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return Stack(
-                children: [
-                  Positioned(
-                    top: 22,
-                    left: 24,
-                    child: _buildBrand(),
-                  ),
-                  Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(24, 100, 24, 32),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 500),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'Imagina lo que está por nacer',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: _text,
-                                fontSize: 34,
-                                height: 1.15,
-                                fontWeight: FontWeight.w400,
-                                letterSpacing: -0.8,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            const Text(
-                              'Tu espacio para convertir dudas en ideas',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: _muted,
-                                fontSize: 15,
-                              ),
-                            ),
-                            const SizedBox(height: 42),
-                            Container(
-                              padding: const EdgeInsets.fromLTRB(24, 26, 24, 22),
-                              decoration: BoxDecoration(
-                                color: _surface,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: _border),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Text(
-                                    'Confirma tu bandeja de entrada',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: _text,
-                                      fontSize: 23,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 9),
-                                  const Text(
-                                    'Enviamos un código de 6 dígitos a',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: _muted,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    widget.email,
-                                    textAlign: TextAlign.center,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: _text,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 30),
-                                  const Text(
-                                    'Introduce el código de verificación',
-                                    style: TextStyle(
-                                      color: _muted,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 9),
-                                  SizedBox(
-                                    height: 54,
-                                    child: TextField(
-                                      controller: _codeController,
-                                      enabled: !busy,
-                                      keyboardType: TextInputType.number,
-                                      textInputAction: TextInputAction.done,
-                                      autofillHints: const [
-                                        AutofillHints.oneTimeCode,
-                                      ],
-                                      inputFormatters: [
-                                        FilteringTextInputFormatter.digitsOnly,
-                                        LengthLimitingTextInputFormatter(6),
-                                      ],
-                                      onSubmitted: (_) => _verifyCode(),
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: _text,
-                                        fontSize: 22,
-                                        letterSpacing: 10,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                      cursorColor: _purple,
-                                      decoration: InputDecoration(
-                                        hintText: '000000',
-                                        hintStyle: const TextStyle(
-                                          color: Color(0xFF666666),
-                                          letterSpacing: 8,
-                                          fontSize: 20,
-                                        ),
-                                        filled: true,
-                                        fillColor: const Color(0xFF222222),
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              horizontal: 16,
-                                              vertical: 13,
-                                            ),
-                                        border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          borderSide: const BorderSide(
-                                            color: _border,
-                                          ),
-                                        ),
-                                        enabledBorder: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          borderSide: const BorderSide(
-                                            color: _border,
-                                          ),
-                                        ),
-                                        focusedBorder: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          borderSide: const BorderSide(
-                                            color: _purple,
-                                            width: 1.3,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (_errorText != null) ...[
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      _errorText!,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: _error,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                  if (_successText != null) ...[
-                                    const SizedBox(height: 12),
-                                    Text(
-                                      _successText!,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: _success,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 20),
-                                  SizedBox(
-                                    height: 48,
-                                    child: ElevatedButton(
-                                      onPressed: busy ? null : _verifyCode,
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: _cream,
-                                        foregroundColor:
-                                            const Color(0xFF171717),
-                                        disabledBackgroundColor:
-                                            const Color(0xFFB9B6B0),
-                                        elevation: 0,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                        ),
-                                      ),
-                                      child: _isVerifying
-                                          ? const SizedBox(
-                                              width: 20,
-                                              height: 20,
-                                              child: NumiLoadingAnimation(),
-                                            )
-                                          : const Text(
-                                              'Confirmar correo',
-                                              style: TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 22),
-                                  Center(
-                                    child: Wrap(
-                                      alignment: WrapAlignment.center,
-                                      children: [
-                                        const Text(
-                                          '¿No te llegó el código? ',
-                                          style: TextStyle(
-                                            color: _muted,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        GestureDetector(
-                                          onTap: busy ? null : _resendCode,
-                                          child: Text(
-                                            _isResending
-                                                ? 'Enviando...'
-                                                : 'Enviar de nuevo',
-                                            style: const TextStyle(
-                                              color: Color(0xFF8EB4E8),
-                                              fontSize: 13,
-                                              decoration:
-                                                  TextDecoration.underline,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(height: 17),
-                                  Center(
-                                    child: GestureDetector(
-                                      onTap: busy ? null : _useAnotherAccount,
-                                      child: const Text(
-                                        '¿Correo incorrecto? Usar otra cuenta',
-                                        style: TextStyle(
-                                          color: Color(0xFF8EB4E8),
-                                          fontSize: 13,
-                                          decoration: TextDecoration.underline,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+          child: Stack(
+            children: [
+              Positioned(top: 2, left: 8, child: IconButton(tooltip: 'Volver', onPressed: busy ? null : _useAnotherAccount, icon: const Icon(Icons.arrow_back, color: _text, size: 25))),
+              Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 64, 24, 32),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 500),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(child: Container(width: 76, height: 76, decoration: BoxDecoration(shape: BoxShape.circle, color: _surface, border: Border.all(color: _border)), child: const Icon(Icons.mail_outline_rounded, color: _text, size: 37))),
+                        const SizedBox(height: 30),
+                        const Text('Verifica tu correo', textAlign: TextAlign.center, style: TextStyle(color: _text, fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: -0.4)),
+                        const SizedBox(height: 10),
+                        Text('Enviamos un código de 6 dígitos a\n' + widget.email, textAlign: TextAlign.center, style: const TextStyle(color: _muted, fontSize: 15, height: 1.45)),
+                        const SizedBox(height: 38),
+                        Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _border)),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _codeBoxes(),
+                              if (_errorText != null) ...[
+                                const SizedBox(height: 12),
+                                Text(_errorText!, textAlign: TextAlign.center, style: const TextStyle(color: _error, fontSize: 13)),
+                              ],
+                              if (_successText != null) ...[
+                                const SizedBox(height: 12),
+                                Text(_successText!, textAlign: TextAlign.center, style: const TextStyle(color: _success, fontSize: 13)),
+                              ],
+                              const SizedBox(height: 22),
+                              SizedBox(height: 52, child: ElevatedButton(
+                                onPressed: busy ? null : _verifyCode,
+                                style: ElevatedButton.styleFrom(backgroundColor: _cream, foregroundColor: const Color(0xFF171717), disabledBackgroundColor: const Color(0xFFB9B6B0), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                                child: _isVerifying ? const SizedBox(width: 20, height: 20, child: NumiLoadingAnimation()) : const Text('Verificar correo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                              )),
+                            ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 28),
+                        Center(child: Wrap(alignment: WrapAlignment.center, children: [
+                          const Text('¿No te llegó el Mail? ', style: TextStyle(color: _muted, fontSize: 14)),
+                          GestureDetector(onTap: busy ? null : _resendCode, child: Text(_isResending ? 'Enviando...' : 'Enviar de nuevo', style: const TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.w700))),
+                        ])),
+                        const SizedBox(height: 16),
+                        Center(child: Wrap(alignment: WrapAlignment.center, children: [
+                          const Text('¿Correo incorrecto? ', style: TextStyle(color: _muted, fontSize: 14)),
+                          GestureDetector(onTap: busy ? null : _useAnotherAccount, child: const Text('Usar otra cuenta', style: TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.w700))),
+                        ])),
+                      ],
                     ),
                   ),
-                ],
-              );
-            },
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+
 }
