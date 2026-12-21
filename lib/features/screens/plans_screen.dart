@@ -650,7 +650,7 @@ class _PlansScreenState extends State<PlansScreen> {
               height: 54,
               child: FilledButton(
                 onPressed: canUsePaypal && !busy && !_checkingPaypal
-                    ? () => _startPaypalCheckout(plan!)
+                    ? () => _startPaypalCheckout(plan)
                     : null,
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFFF3F0E9),
@@ -684,7 +684,7 @@ class _PlansScreenState extends State<PlansScreen> {
             if (canUseNequi) ...[
               const SizedBox(height: 7),
               TextButton(
-                onPressed: busy ? null : () => _startNequiPayment(plan!),
+                onPressed: busy ? null : () => _startNequiPayment(plan),
                 child: const Text(
                   'Solicitar pago con Nequi',
                   style: TextStyle(color: Color(0xFFC9C9C9), fontSize: 12),

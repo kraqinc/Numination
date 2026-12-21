@@ -12,7 +12,6 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme.dart';
-import '../../core/theme_controller.dart';
 
 enum _VoicePhase { connecting, ready, listening, processing, speaking, error }
 
