@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -35,11 +34,29 @@ class _PlansScreenState extends State<PlansScreen> {
   bool _checkingPaypal = false;
 
   List<_BillingPlan> _plans = [];
+  late final PageController _pageController;
+  int _selectedPage = 0;
+
+  bool get _nequiRecipientConfigured =>
+      _nequiRecipient.trim().isNotEmpty &&
+      _nequiRecipient != 'PON_AQUI_EL_NUMERO_NEQUI';
+
+  _BillingPlan? get _selectedPlan =>
+      _selectedPage == 0 || _plans.isEmpty
+          ? null
+          : _plans[(_selectedPage - 1).clamp(0, _plans.length - 1).toInt()];
 
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(viewportFraction: 0.88);
     _loadPlans();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadPlans() async {
@@ -77,11 +94,20 @@ class _PlansScreenState extends State<PlansScreen> {
 
       if (!mounted) return;
 
+      final featuredIndex = plans.indexWhere((plan) => plan.bestValue);
+      final initialPage = featuredIndex >= 0 ? featuredIndex + 1 : 1;
+
       setState(() {
         _plans = plans;
+        _selectedPage = plans.isEmpty ? 0 : initialPage;
         _paypalEnabled = methodData['paypal'] == true;
         _nequiEnabled = methodData['nequi'] == true;
         _loadingPlans = false;
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_pageController.hasClients) return;
+        _pageController.jumpToPage(_selectedPage);
       });
     } catch (error) {
       if (!mounted) return;
@@ -444,185 +470,243 @@ class _PlansScreenState extends State<PlansScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
+    final size = MediaQuery.sizeOf(context);
+    final selectedPlan = _selectedPlan;
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(AppLocale.t('subscriptions')),
-        actions: [
-          IconButton(
-            tooltip: AppLocale.t('refresh_plans'),
-            onPressed: _loadingPlans ? null : _loadPlans,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
+      backgroundColor: const Color(0xFF080808),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 16, 0),
+              child: SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Volver',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: Color(0xFFF4F4F2),
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: AppLocale.t('refresh_plans'),
+                      onPressed: _loadingPlans ? null : _loadPlans,
+                      icon: Icon(
+                        Icons.refresh_rounded,
+                        color: _loadingPlans
+                            ? const Color(0xFF666666)
+                            : const Color(0xFFA8A8A8),
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                size.height < 760 ? 20 : 42,
+                18,
+                12,
+              ),
+              child: Column(
+                children: const [
+                  Text(
+                    'Mejora tu plan',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFFF4F4F2),
+                      fontSize: 32,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -1.1,
+                    ),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    'Desbloquea todo el potencial de Numination',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFFA5A5A5),
+                      fontSize: 14,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
               child: _loadingPlans
                   ? const Center(
                       child: NumiSkeleton(kind: NumiSkeletonKind.plans),
                     )
                   : _loadError != null
-                  ? _buildLoadError()
-                  : RefreshIndicator(
-                      onRefresh: _loadPlans,
-                      child: ListView(
-                        padding: const EdgeInsets.all(20),
-                        children: [
-                          Text(
-                            AppLocale.t('choose_plan'),
-                            style: text.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
+                      ? _buildLoadError()
+                      : _plans.isEmpty
+                          ? _buildEmptyPlans()
+                          : PageView.builder(
+                              controller: _pageController,
+                              itemCount: _plans.length + 1,
+                              onPageChanged: (index) {
+                                if (mounted) {
+                                  setState(() => _selectedPage = index);
+                                }
+                              },
+                              itemBuilder: (context, index) {
+                                return AnimatedBuilder(
+                                  animation: _pageController,
+                                  builder: (context, child) {
+                                    final page = _pageController.hasClients
+                                        ? (_pageController.page ??
+                                            _selectedPage.toDouble())
+                                        : _selectedPage.toDouble();
+                                    final distance = (page - index).abs();
+                                    final scale = (1 - distance * .055)
+                                        .clamp(.91, 1.0)
+                                        .toDouble();
+                                    return Transform.scale(
+                                      scale: scale,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 3,
+                                          vertical: 8,
+                                        ),
+                                        child: index == 0
+                                            ? _buildBasicPlanCard()
+                                            : _buildPlanCard(_plans[index - 1]),
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppLocale.t('plans_intro'),
-                            style: text.bodyLarge?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          _buildFreePlan(),
-                          const SizedBox(height: 20),
-                          if (_pendingPaypalPaymentId != null)
-                            _buildPaypalPending(),
-                          if (_pendingPaypalPaymentId != null)
-                            const SizedBox(height: 18),
-                          if (_plans.isEmpty)
-                            _buildEmptyPlans()
-                          else
-                            for (final plan in _plans) ...[
-                              _buildPlanCard(plan),
-                              const SizedBox(height: 14),
-                            ],
-                          const SizedBox(height: 8),
-                          _buildPaymentInformation(),
-                        ],
-                      ),
-                    ),
             ),
-          ),
+            if (!_loadingPlans && _loadError == null && _plans.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 12),
+                child: _buildCarouselDots(_plans.length + 1),
+              ),
+            if (_pendingPaypalPaymentId != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                child: _buildPaypalPending(),
+              ),
+            if (!_loadingPlans && _loadError == null && _plans.isNotEmpty)
+              _buildPurchaseFooter(selectedPlan),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // Bloqueo visual temporal de la sección.
-          Positioned.fill(
-            child: AbsorbPointer(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                child: Container(
-                  color: colors.scrim.withValues(alpha: 0.40),
-                  child: const SizedBox.expand(),
-                ),
-              ),
+  Widget _buildCarouselDots(int count) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(count, (index) {
+        final selected = index == _selectedPage;
+        return GestureDetector(
+          onTap: () => _pageController.animateToPage(
+            index,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          ),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: selected ? 10 : 8,
+            height: selected ? 10 : 8,
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected
+                  ? const Color(0xFFF3F0E9)
+                  : const Color(0xFF414141),
             ),
           ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 30,
-                    vertical: 36,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.surface.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: colors.outlineVariant),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.14),
-                        blurRadius: 40,
-                        offset: const Offset(0, 18),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 78,
-                        height: 78,
-                        decoration: BoxDecoration(
-                          color: colors.primaryContainer,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.lock_outline_rounded,
-                          size: 38,
-                          color: colors.onPrimaryContainer,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Text(
-                        'Estamos trabajando en ello',
-                        textAlign: TextAlign.center,
-                        style: text.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Estamos preparando esta sección de '
-                        'Numination para ofrecerte una experiencia '
-                        'más completa. Muy pronto podrás consultar '
-                        'y gestionar tus planes desde aquí.',
-                        textAlign: TextAlign.center,
-                        style: text.bodyMedium?.copyWith(
-                          height: 1.55,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(30),
-                        ),
-                        child: Text(
-                          'PRÓXIMAMENTE',
-                          style: text.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1.1,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).maybePop();
-                        },
-                        icon: const Icon(Icons.arrow_back_rounded),
-                        label: const Text('Volver'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: colors.onSurface,
-                          side: BorderSide(color: colors.outlineVariant),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 25,
-                            vertical: 13,
-                          ),
-                          shape: const StadiumBorder(),
-                        ),
-                      ),
-                    ],
+        );
+      }),
+    );
+  }
+
+  Widget _buildPurchaseFooter(_BillingPlan? plan) {
+    final isBasic = plan == null;
+    final canUsePaypal = !isBasic && _paypalEnabled;
+    final canUseNequi = !isBasic && _nequiEnabled && _nequiRecipientConfigured;
+    final busy = _workingPlanId != null;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: 54,
+              child: FilledButton(
+                onPressed: canUsePaypal && !busy && !_checkingPaypal
+                    ? () => _startPaypalCheckout(plan!)
+                    : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFF3F0E9),
+                  disabledBackgroundColor: const Color(0xFF343434),
+                  foregroundColor: const Color(0xFF151515),
+                  disabledForegroundColor: const Color(0xFF929292),
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
+                child: busy
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFF151515),
+                        ),
+                      )
+                    : Text(
+                        isBasic
+                            ? 'Plan Basic'
+                            : _paypalEnabled
+                                ? 'Suscribirse con PayPal'
+                                : 'PayPal no disponible',
+                      ),
               ),
             ),
-          ),
-        ],
+            if (canUseNequi) ...[
+              const SizedBox(height: 7),
+              TextButton(
+                onPressed: busy ? null : () => _startNequiPayment(plan!),
+                child: const Text(
+                  'Solicitar pago con Nequi',
+                  style: TextStyle(color: Color(0xFFC9C9C9), fontSize: 12),
+                ),
+              ),
+            ],
+            const SizedBox(height: 7),
+            Text(
+              isBasic
+                  ? 'El plan Basic es gratuito.'
+                  : canUsePaypal
+                      ? 'El pago se procesa en PayPal. Tu plan se activa cuando el servidor confirma el pago.'
+                      : 'Comprueba la disponibilidad del método de pago antes de continuar.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF888888),
+                fontSize: 11,
+                height: 1.45,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -664,149 +748,67 @@ class _PlansScreenState extends State<PlansScreen> {
     );
   }
 
-  Widget _buildFreePlan() {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Free',
-            style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Empieza a trabajar con Numination.',
-            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 18),
-          _benefit('500 créditos diarios'),
-          _benefit('Acceso al chat de IA'),
-          _benefit('Coder con límites diarios'),
-          const SizedBox(height: 8),
-          Text(
-            'Plan gratuito',
-            style: text.labelLarge?.copyWith(
-              color: colors.primary,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
+  Widget _buildBasicPlanCard() {
+    return const _PlanCarouselCard(
+      title: 'Basic',
+      price: 'Gratis',
+      credits: '2.000 créditos incluidos',
+      recommended: false,
+      benefits: [
+        'Chat de IA para el día a día',
+        'Acceso a las funciones esenciales',
+        'Coder con capacidad básica',
+        'Conectores disponibles',
+      ],
     );
   }
 
   Widget _buildPlanCard(_BillingPlan plan) {
-    final colors = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final featured = plan.bestValue;
-    final busy = _workingPlanId == plan.id;
-    final canPayNequi = _nequiEnabled;
-    final canPayPaypal = _paypalEnabled;
+    final title = plan.title.replaceFirst(
+      RegExp(r'^Numination\s*', caseSensitive: false),
+      '',
+    );
+    final normalized = title.toUpperCase();
+    final benefits = normalized.contains('MAX')
+        ? const [
+            'Modelos más potentes',
+            'Coder avanzado y repositorios',
+            'Edición multarchivo y agentes IA',
+            'Imágenes y edición prioritaria',
+            'Skills avanzadas y memoria de proyectos',
+            'Mayor capacidad y prioridad alta',
+          ]
+        : normalized.contains('BUSINESS')
+            ? const [
+                'Todo lo incluido en Max',
+                'Chats compartidos para equipos',
+                'Hasta 10 miembros por espacio',
+                'Más créditos para el equipo',
+                'Prioridad de procesamiento',
+              ]
+            : normalized.contains('PRO')
+                ? const [
+                    'Modelos avanzados',
+                    'Coder mejorado',
+                    'Generación y edición de imágenes',
+                    'Numi Voice',
+                    'Skills personalizadas',
+                    'Memoria ampliada',
+                  ]
+                : const [
+                    'Más capacidad para tus conversaciones',
+                    'Herramientas avanzadas de Numination',
+                    'Funciones de creación y desarrollo',
+                  ];
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: featured
-            ? colors.primaryContainer.withValues(alpha: 0.28)
-            : colors.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: featured ? colors.primary : colors.outlineVariant,
-          width: featured ? 1.5 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  plan.title.replaceFirst('Numination ', ''),
-                  style: text.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-                ),
-              ),
-              if (featured)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    'MÁS CAPACIDAD',
-                    style: text.labelSmall?.copyWith(
-                      color: colors.onPrimaryContainer,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            _formatCop(plan.priceCop),
-            style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          Text(
-            'por mes',
-            style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 18),
-          _benefit('${_formatCredits(plan.credits)} créditos por semana'),
-          _benefit('Acceso a las funciones incluidas en tu plan'),
-          _benefit(
-            featured
-                ? 'Más capacidad para proyectos de mayor uso'
-                : 'Más capacidad para trabajar cada semana',
-          ),
-          const SizedBox(height: 14),
-          if (busy)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(12),
-                child: NumiLoadingAnimation(),
-              ),
-            )
-          else ...[
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: canPayNequi ? () => _startNequiPayment(plan) : null,
-                icon: const Icon(Icons.account_balance_wallet_outlined),
-                label: const Text('Pagar con Nequi'),
-              ),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: canPayPaypal
-                    ? () => _startPaypalCheckout(plan)
-                    : null,
-                icon: const Icon(Icons.open_in_new_rounded),
-                label: Text(
-                  canPayPaypal
-                      ? 'Continuar con PayPal'
-                      : 'PayPal no disponible',
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
+    return _PlanCarouselCard(
+      title: title,
+      price: plan.priceLabel.trim().isNotEmpty
+          ? plan.priceLabel.trim()
+          : _formatCop(plan.priceCop),
+      credits: '${_formatCredits(plan.credits)} créditos al mes',
+      recommended: plan.bestValue,
+      benefits: benefits,
     );
   }
 
@@ -865,58 +867,6 @@ class _PlansScreenState extends State<PlansScreen> {
     );
   }
 
-  Widget _buildPaymentInformation() {
-    final colors = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        children: [
-          const Icon(Icons.lock_outline_rounded, size: 22),
-          const SizedBox(height: 8),
-          Text(
-            'PayPal procesa el equivalente en USD mostrado por el backend. '
-            'El precio en COP es una referencia aproximada.',
-            textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Los pagos por Nequi requieren verificación manual. '
-            'Crear una solicitud o abrir la app bancaria no activa '
-            'automáticamente la suscripción.',
-            textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _benefit(String label) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.check_circle_outline_rounded,
-            size: 19,
-            color: colors.primary,
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: Text(label)),
-        ],
-      ),
-    );
-  }
-
   String _formatCredits(int credits) {
     return credits.toString().replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
@@ -971,3 +921,159 @@ class _BillingPlan {
     );
   }
 }
+class _PlanCarouselCard extends StatelessWidget {
+  const _PlanCarouselCard({
+    required this.title,
+    required this.price,
+    required this.credits,
+    required this.recommended,
+    required this.benefits,
+  });
+
+  final String title;
+  final String price;
+  final String credits;
+  final bool recommended;
+  final List<String> benefits;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+      decoration: BoxDecoration(
+        color: const Color(0xFF111111),
+        borderRadius: BorderRadius.circular(21),
+        border: Border.all(
+          color: recommended
+              ? const Color(0xFFF2F1ED)
+              : const Color(0xFF303030),
+          width: recommended ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Color(0xFFF5F5F3),
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (recommended)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 7,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF3F0E9),
+                    borderRadius: BorderRadius.all(Radius.circular(20)),
+                  ),
+                  child: const Text(
+                    'Recomendado',
+                    style: TextStyle(
+                      color: Color(0xFF171717),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 13),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(
+                child: Text(
+                  price,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFF4F4F2),
+                    fontSize: 29,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.8,
+                  ),
+                ),
+              ),
+              if (price != 'Gratis') ...[
+                const SizedBox(width: 8),
+                const Text(
+                  '/mes',
+                  style: TextStyle(
+                    color: Color(0xFF9E9E9E),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            credits,
+            style: const TextStyle(
+              color: Color(0xFFB8B8B8),
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 22),
+          const Divider(color: Color(0xFF303030), height: 1),
+          const SizedBox(height: 22),
+          Expanded(
+            child: ListView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.zero,
+              children: [
+                for (final benefit in benefits)
+                  _PlanBenefitLine(label: benefit),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanBenefitLine extends StatelessWidget {
+  const _PlanBenefitLine({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 13),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.check_rounded,
+            size: 19,
+            color: Color(0xFFF0F0ED),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xFFE2E2E0),
+                fontSize: 13,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
