@@ -35,3 +35,22 @@ Configured base URL:
 `POST /owner` for `approve`, `reject`, and `adjust-credits`
 `GET /auth/me`
 `GET /meta/app-version`
+
+
+## Servidor doméstico Redmi A3 (conexión auxiliar)
+
+URL por defecto:
+
+`https://totobolsoserverredmiatres.numination.app`
+
+Variable opcional:
+
+`NUMINATION_HOME_SERVER_URL`
+
+Este servicio es independiente y de solo lectura en el contrato actual. No reemplaza `API_BASE_URL`, Supabase Auth ni la API principal de Numination. Los endpoints disponibles son:
+
+- `GET /health`
+- `GET /api/v1/info`
+- `GET /api/v1/network`
+
+El cliente usa `HomeServerClient.health()`, `HomeServerClient.info()` y `HomeServerClient.network()`. No enviar tokens de Supabase ni datos privados a este servicio.
