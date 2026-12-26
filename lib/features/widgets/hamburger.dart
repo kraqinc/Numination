@@ -13,6 +13,7 @@ import '../../core/theme_controller.dart';
 import '../screens/connectors_screen.dart';
 import '../screens/projects_screen.dart';
 import '../screens/notification_screen.dart';
+import '../screens/shared_chats.dart';
 import '../screens/settings_screen.dart';
 
 import 'numi_skeleton.dart';
@@ -55,6 +56,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   String? _resolvedAvatarUrl;
   String? _resolvedDisplayName;
   String? _resolvedTier;
+  bool _isBusinessPlan = false;
 
   @override
   void initState() {
@@ -130,6 +132,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
     String? avatarUrl;
     String? displayName;
     String? tier;
+    var isBusinessPlan = false;
 
     try {
       final response = await ApiClient.get('/auth/me');
@@ -140,6 +143,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
         avatarUrl = user['avatarUrl']?.toString();
         displayName = user['displayName']?.toString();
         tier = user['tier']?.toString();
+        isBusinessPlan = user['plan']?.toString().trim().toLowerCase() == 'business';
       }
     } catch (_) {}
 
@@ -160,6 +164,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
       _resolvedAvatarUrl = avatarUrl;
       _resolvedDisplayName = displayName;
       _resolvedTier = tier;
+      _isBusinessPlan = isBusinessPlan;
     });
   }
 
@@ -555,6 +560,15 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                       Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProjectsScreen()));
                     },
                   ),
+                  if (_isBusinessPlan)
+                    _DrawerItem(
+                      icon: LucideIcons.users,
+                      label: english ? 'Group chats' : 'Chats grupales',
+                      color: palette.textPrimary,
+                      onTap: () => _openDrawerModule(
+                        (desktopSheet) => SharedChatsScreen(desktopSheet: desktopSheet),
+                      ),
+                    ),
                   _DrawerItem(
                     icon: LucideIcons.bell,
                     label: english ? 'Notifications' : 'Notificaciones',
