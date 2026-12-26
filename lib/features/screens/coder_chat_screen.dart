@@ -85,10 +85,14 @@ bool _isSensitiveWorkspacePath(String rawPath) {
   final normalized = rawPath.replaceAll(String.fromCharCode(92), '/').toLowerCase();
   final segments = normalized.split('/').where((segment) => segment.isNotEmpty);
   return segments.any((segment) {
-    if (segment == '.env' || segment == '.envrc' || segment == '.flaskenv') return true;
+    if (segment == '.env' || segment == '.envrc' || segment == '.flaskenv') {
+      return true;
+    }
     if (segment.startsWith('.env.') &&
         segment != '.env.example' &&
-        segment != '.env.sample') return true;
+        segment != '.env.sample') {
+      return true;
+    }
     return segment == '.npmrc' ||
         segment == '.pypirc' ||
         segment == '.netrc' ||
