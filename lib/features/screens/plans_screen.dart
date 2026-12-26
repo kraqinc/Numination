@@ -977,7 +977,7 @@ class _PlanCarouselCard extends StatelessWidget {
                     borderRadius: BorderRadius.all(Radius.circular(20)),
                   ),
                   child: const Text(
-                    'Recomendado',
+                    'MEJOR OPCIÓN',
                     style: TextStyle(
                       color: Color(0xFF171717),
                       fontSize: 11,
