@@ -38,14 +38,31 @@ class NumiSkeleton extends StatefulWidget {
 }
 
 class _NumiSkeletonState extends State<NumiSkeleton>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1350),
   )..repeat();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else {
+      _controller.stop(canceled: false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -64,16 +81,17 @@ class _NumiSkeletonState extends State<NumiSkeleton>
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth.clamp(220.0, 760.0).toDouble()
-            : MediaQuery.sizeOf(context).width.clamp(220.0, 760.0).toDouble();
+            ? constraints.maxWidth.clamp(1.0, 760.0).toDouble()
+            : MediaQuery.sizeOf(context).width.clamp(1.0, 760.0).toDouble();
         final content = _buildLayout(width, base, panel);
-        return Semantics(
-          liveRegion: true,
-          label: 'Cargando contenido',
-          child: ExcludeSemantics(
-            child: reduceMotion
-                ? content
-                : AnimatedBuilder(
+        return RepaintBoundary(
+          child: IgnorePointer(
+            child: Semantics(
+              label: 'Cargando contenido',
+              child: ExcludeSemantics(
+                child: reduceMotion
+                    ? content
+                    : AnimatedBuilder(
                     animation: _controller,
                     child: content,
                     builder: (context, child) {
@@ -90,6 +108,8 @@ class _NumiSkeletonState extends State<NumiSkeleton>
                       );
                     },
                   ),
+              ),
+            ),
           ),
         );
       },
@@ -535,37 +555,45 @@ class _NumiSkeletonState extends State<NumiSkeleton>
     ),
   );
 
-  Widget _message(double width, Color base, {required bool fromUser}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        child: Row(
-          mainAxisAlignment: fromUser
-              ? MainAxisAlignment.end
-              : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!fromUser) ...[_circle(28, base), const SizedBox(width: 9)],
-            Container(
-              width: width * (fromUser ? 0.62 : 0.62),
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: base,
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _box(width * 0.48, 8, base.withValues(alpha: 0.72)),
-                  const SizedBox(height: 8),
-                  _box(width * 0.61, 8, base.withValues(alpha: 0.72)),
-                  if (!fromUser) ...[
+  Widget _message(double width, Color base, {required bool fromUser}) {
+    final bubbleWidth = width * 0.62;
+    final lineWidth = bubbleWidth - 26;
+    final lineColor = base.withValues(alpha: 0.72);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        mainAxisAlignment:
+            fromUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!fromUser) ...[_circle(28, base), const SizedBox(width: 9)],
+          Flexible(
+            child: SizedBox(
+              width: bubbleWidth,
+              child: Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: base,
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _box(lineWidth * 0.72, 8, lineColor),
                     const SizedBox(height: 8),
-                    _box(width * 0.37, 8, base.withValues(alpha: 0.72)),
+                    _box(lineWidth, 8, lineColor),
+                    if (!fromUser) ...[
+                      const SizedBox(height: 8),
+                      _box(lineWidth * 0.58, 8, lineColor),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
+  }
 }
