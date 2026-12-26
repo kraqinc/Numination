@@ -224,6 +224,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   final List<PendingAttachment> _pendingAttachments = [];
   final List<ChatMessage> _messages = [];
+  final Set<String> _dismissedCoderHandoffIds = {};
 
   String? _activeChatId;
   bool _isLoadingHistory = false;
@@ -2530,7 +2531,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                       }
 
                                       final message = _messages[index];
-                                      final coderPrompt = message.fromUser
+                                      final handoffKey = message.id ??
+                                          '${message.chatId ?? ''}:$index';
+                                      final coderPrompt =
+                                          message.fromUser ||
+                                              _dismissedCoderHandoffIds.contains(
+                                                handoffKey,
+                                              )
                                           ? null
                                           : _coderHandoffPromptForResponse(
                                               index,
@@ -2540,6 +2547,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                         coderHandoffPrompt: coderPrompt,
                                         onOpenCoder: (prompt) =>
                                             _toggleMode('coder', prompt),
+                                        onStayInChat: () => setState(
+                                          () => _dismissedCoderHandoffIds.add(
+                                            handoffKey,
+                                          ),
+                                        ),
                                         showActivityDisclosure: !_isSending,
                                         animateCharacters:
                                             !message.fromUser &&
@@ -2852,6 +2864,7 @@ class _MessageBubble extends ConsumerWidget {
     required this.message,
     this.coderHandoffPrompt,
     required this.onOpenCoder,
+    required this.onStayInChat,
     this.animateCharacters = false,
     this.showActivityDisclosure = true,
     required this.onCopy,
@@ -2863,6 +2876,7 @@ class _MessageBubble extends ConsumerWidget {
   final ChatMessage message;
   final String? coderHandoffPrompt;
   final ValueChanged<String> onOpenCoder;
+  final VoidCallback onStayInChat;
   final bool animateCharacters;
   final bool showActivityDisclosure;
   final ValueChanged<ChatMessage> onCopy;
@@ -3037,7 +3051,7 @@ class _MessageBubble extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Continuar en Numination Coder',
+                                  'Continuar en Coder',
                                   style: TextStyle(
                                     color: palette.textPrimary,
                                     fontSize: 14,
@@ -3046,7 +3060,7 @@ class _MessageBubble extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  'Workspace de desarrollo con archivos, editor, Diff y terminal.',
+                                  'Abre este proyecto en el entorno de desarrollo.',
                                   style: TextStyle(
                                     color: palette.textSecondary,
                                     fontSize: 11,
@@ -3058,13 +3072,23 @@ class _MessageBubble extends ConsumerWidget {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton.icon(
-                          onPressed: () => onOpenCoder(coderHandoffPrompt!),
-                          icon: const Icon(LucideIcons.arrowUpRight, size: 16),
-                          label: const Text('Abrir en Coder'),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: onStayInChat,
+                              child: const Text('Quedarse en chat'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () => onOpenCoder(coderHandoffPrompt!),
+                              icon: const Icon(LucideIcons.arrowUpRight, size: 16),
+                              label: const Text('Ir'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
