@@ -28,6 +28,7 @@ class _SharedChatsScreenState extends ConsumerState<SharedChatsScreen> {
 
   List<SharedChat> _chats = [];
   bool _loading = true;
+  bool _accessDenied = false;
   String? _error;
 
   bool get _english => AppErrorMessages.isEnglish;
@@ -51,6 +52,7 @@ class _SharedChatsScreenState extends ConsumerState<SharedChatsScreen> {
     if (mounted) {
       setState(() {
         _loading = true;
+        _accessDenied = false;
         _error = null;
       });
     }
@@ -66,10 +68,13 @@ class _SharedChatsScreenState extends ConsumerState<SharedChatsScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = SharedChatService.friendlyError(
-          error,
-          english: _english,
-        );
+        _accessDenied = SharedChatService.isBusinessPlanRequired(error);
+        _error = _accessDenied
+            ? null
+            : SharedChatService.friendlyError(
+                error,
+                english: _english,
+              );
       });
     }
   }
@@ -119,6 +124,61 @@ class _SharedChatsScreenState extends ConsumerState<SharedChatsScreen> {
         _searchController.text.trim().toLowerCase(),
       );
     }).toList(growable: false);
+
+    if (_accessDenied) {
+      return Scaffold(
+        backgroundColor: palette.background,
+        appBar: AppBar(
+          backgroundColor: palette.background,
+          elevation: 0,
+          title: Text(
+            _english ? 'Group chats' : 'Chats grupales',
+            style: TextStyle(
+              color: palette.textPrimary,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: SharedChatPanel(
+                palette: palette,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.lock_outline_rounded, color: palette.textSecondary, size: 30),
+                    const SizedBox(height: 12),
+                    Text(
+                      _english ? 'Business plan required' : 'Se requiere el plan Business',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: palette.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _english
+                          ? 'The server did not confirm an active Business plan for this account. Group chats remain locked.'
+                          : 'El servidor no confirmó un plan Business activo para esta cuenta. Los chats grupales permanecen bloqueados.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: palette.textSecondary, height: 1.45),
+                    ),
+                    const SizedBox(height: 14),
+                    TextButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(_english ? 'Check access again' : 'Volver a comprobar'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: palette.background,
