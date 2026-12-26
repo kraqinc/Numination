@@ -1,5 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/api.dart';
+
 class SharedChat {
   const SharedChat({
     required this.id,
@@ -97,7 +99,18 @@ class SharedChatService {
 
   String? get currentUserId => _client.auth.currentUser?.id;
 
+  Future<bool> hasBusinessAccess() async {
+    final response = await ApiClient.get('/auth/me');
+    final data = ApiClient.decode(response);
+    final user = data is Map ? data['user'] : null;
+    final plan = user is Map ? user['plan']?.toString() : null;
+    return plan?.trim().toLowerCase() == 'business';
+  }
+
   Future<List<SharedChat>> listChats() async {
+    if (!await hasBusinessAccess()) {
+      throw StateError('BUSINESS_PLAN_REQUIRED');
+    }
     final userId = currentUserId;
     if (userId == null) throw StateError('AUTHENTICATION_REQUIRED');
 
