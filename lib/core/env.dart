@@ -20,12 +20,6 @@ class Env {
     'API_BASE_URL',
     'https://whxqciwphwgzcshejpty.supabase.co/functions/v1/api',
   );
-
-  static String get homeServerBaseUrl => _val(
-    'NUMINATION_HOME_SERVER_URL',
-    'https://totobolsoserverredmiatres.numination.app',
-  );
-
   static String get authRedirectUrl =>
       _val('SUPABASE_AUTH_REDIRECT_URL', 'numination://auth');
 
